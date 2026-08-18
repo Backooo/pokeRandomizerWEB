@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="en">
+    <head>
+        <meta charset="UTF-8" />
+        <title>pokeRandomizerWEB</title>
+    </head>
+    <body>
+        <h1>Pokemon Randomizer</h1>
+        <div id="output"></div>
+
+        <input type="file" id="romInput" />
+        <br />
+        <input type="number" id="seedInput" placeholder="Seed" value="1" />
+        <button id="randomizeBtn" disabled>Randomize</button>
+
+        <script type="module">
+            import init, { return_length, rom_hash, rom_info, randomize_rom } from '../core/pkg/core.js';
+
+            const ready = init();
+            let romBytes = null;
+
+            document.getElementById('romInput').addEventListener('change', async (e) => {
+                await ready;
+                const file = e.target.files[0];
+                const buffer = await file.arrayBuffer();
+                const bytes = new Uint8Array(buffer);
+                console.log('ROM size:', return_length(bytes), 'bytes');
+                console.log('ROM hash:', rom_hash(bytes));
+                let result = rom_info(bytes);
+                console.log('FOUND ROM:', result);
+
+                document.getElementById('output').textContent = result;
+
+                romBytes = bytes;
+                document.getElementById('randomizeBtn').disabled = false;
+            });
+
+            document.getElementById('randomizeBtn').addEventListener('click', () => {
+                if (!romBytes) return;
+
+                const seed = BigInt(document.getElementById('seedInput').value);
+                const result = randomize_rom(romBytes, seed);
+
+                const blob = new Blob([result], { type: 'application/octet-stream' });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = 'randomized.gba';
+                a.click();
+                URL.revokeObjectURL(url);
+            });
+        </script>
+    </body>
+</html>

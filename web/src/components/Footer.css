@@ -1,0 +1,7 @@
+.footer {
+  padding: 28px 4px 40px;
+  text-align: center;
+  color: var(--text-faint);
+  font-size: 12px;
+  line-height: 1.7;
+}

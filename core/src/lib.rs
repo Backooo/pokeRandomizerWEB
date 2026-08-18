@@ -8,10 +8,11 @@ use crc32fast::*;
 mod rom_registry;
 mod wild_encounters;
 mod starters;
+mod static_encounters;
 
 use rom_registry::lookup_rom;
 
-use crate::{starters::randomize_starters, wild_encounters::randomize_all_encounters};
+use crate::{starters::randomize_starters, static_encounters::randomize_static_encounters, wild_encounters::randomize_all_encounters};
 
 #[wasm_bindgen]
 pub fn return_length(input: &[u8]) -> usize {
@@ -41,5 +42,6 @@ pub fn randomize_rom(mut rom: Vec<u8>, seed: u64) -> Result<Vec<u8>, JsValue> {
     };
     randomize_all_encounters(&mut rom, rom_info.wild_pokemon_table_offset.try_into().unwrap(), &mut rng);
     randomize_starters(&mut rom, rom_info.starter_pokemon_offset.try_into().unwrap(), &mut rng);
+    randomize_static_encounters(&mut rom, rom_info.static_encounters, &mut rng);
     Ok(rom)
 }

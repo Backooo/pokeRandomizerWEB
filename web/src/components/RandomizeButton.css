@@ -1,0 +1,48 @@
+.randomize-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  width: 100%;
+  padding: 15px 20px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: linear-gradient(180deg, var(--accent) 0%, var(--accent-strong) 100%);
+  color: var(--accent-contrast);
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 15px;
+  letter-spacing: 0.02em;
+  cursor: pointer;
+  box-shadow: var(--shadow-pop);
+  transition:
+    transform 120ms ease,
+    box-shadow 120ms ease,
+    opacity 120ms ease;
+  animation: rise-in 220ms ease 80ms both;
+}
+
+.randomize-btn:hover:not(:disabled) {
+  transform: translateY(-1px);
+  box-shadow: 0 16px 36px -10px rgba(61, 220, 132, 0.45);
+}
+
+.randomize-btn:active:not(:disabled) {
+  transform: translateY(0) scale(0.98);
+}
+
+.randomize-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+  box-shadow: none;
+}
+
+.randomize-btn__ball {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+}
+
+.randomize-btn--loading .randomize-btn__ball {
+  animation: spin 900ms linear infinite;
+}

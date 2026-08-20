@@ -1,0 +1,241 @@
+use crate::gen3::static_encounters::StaticEncounter;
+use crate::ini::{parse_field, parse_hex_u32, split_section};
+
+use std::sync::OnceLock;
+
+/// Parsed metadata for one known Gen3 ROM version (offsets, trainer/static-encounter data, etc.).
+pub struct RomInfo {
+    pub crc32: u32,
+    pub name: String,
+    pub wild_pokemon_table_offset: u32,
+    pub starter_pokemon_offset: u32,
+    pub static_encounters: Vec<StaticEncounter>,
+    pub trainer_data_offset: u32,
+    pub trainer_entry_size: u32,
+    pub trainer_count: u32,
+    pub mossdeep_steven_offset: Option<u32>,
+}
+
+const RAW_INI: &str = include_str!("../../../romentries/gen3_offsets.ini");
+
+/// Parses one `StaticPokemon{}=...` INI line into a `StaticEncounter`.
+fn parse_static_pokemon_line(line: &str) -> StaticEncounter {
+    let name = line.split("//").nth(1).unwrap().trim().to_string();
+    let mut species_offsets: Vec<usize> = Vec::new();
+
+    if let Some(s) = line
+        .split_once("Species=[")
+        .and_then(|(_, s)| s.split_once("]"))
+        .map(|(s, _)| s)
+    {
+        species_offsets = s
+            .split(",")
+            .map(|s| parse_hex_u32(s.trim()) as usize)
+            .collect();
+    }
+    StaticEncounter {
+        name,
+        species_offsets,
+    }
+}
+
+/// Maps an INI section header (e.g. `"Ruby (U)"`) to a human-readable ROM name.
+fn friendly_name(code: &str) -> &'static str {
+    match code {
+        "Ruby (U)" => "Pokemon - Ruby Version (USA, Europe)",
+        "Ruby (E)" => "Pokemon - Ruby Version (USA, Europe) (Rev 1)",
+        "Ruby (U, E) 1.2" => "Pokemon - Ruby Version (USA, Europe) (Rev 2)",
+        "Ruby (F)" => "Pokemon - Ruby Version (France)",
+        "Ruby (F) 1.1" => "Pokemon - Ruby Version (France) (Rev 1)",
+        "Ruby (G)" => "Pokemon - Ruby Version (Germany)",
+        "Ruby (G) 1.1" => "Pokemon - Ruby Version (Germany) (Rev 1)",
+        "Ruby (S)" => "Pokemon - Ruby Version (Spain)",
+        "Ruby (S) 1.1" => "Pokemon - Ruby Version (Spain) (Rev 1)",
+        "Ruby (I)" => "Pokemon - Ruby Version (Italy)",
+        "Ruby (I) 1.1" => "Pokemon - Ruby Version (Italy) (Rev 1)",
+        "Ruby (J)" => "Pokemon - Ruby Version (Japan)",
+
+        "Sapphire (U)" => "Pokemon - Sapphire Version (USA, Europe)",
+        "Sapphire (E)" => "Pokemon - Sapphire Version (USA, Europe) (Rev 1)",
+        "Sapphire (U, E) 1.2" => "Pokemon - Sapphire Version (USA, Europe) (Rev 2)",
+        "Sapphire (F)" => "Pokemon - Sapphire Version (France)",
+        "Sapphire (F) 1.1" => "Pokemon - Sapphire Version (France) (Rev 1)",
+        "Sapphire (G)" => "Pokemon - Sapphire Version (Germany)",
+        "Sapphire (G) 1.1" => "Pokemon - Sapphire Version (Germany) (Rev 1)",
+        "Sapphire (S)" => "Pokemon - Sapphire Version (Spain)",
+        "Sapphire (S) 1.1" => "Pokemon - Sapphire Version (Spain) (Rev 1)",
+        "Sapphire (I)" => "Pokemon - Sapphire Version (Italy)",
+        "Sapphire (I) 1.1" => "Pokemon - Sapphire Version (Italy) (Rev 1)",
+        "Sapphire (J)" => "Pokemon - Sapphire Version (Japan)",
+
+        "Emerald (U)" => "Pokemon - Emerald Version (USA, Europe)",
+        "Emerald (F)" => "Pokemon - Emerald Version (France)",
+        "Emerald (G)" => "Pokemon - Emerald Version (Germany)",
+        "Emerald (S)" => "Pokemon - Emerald Version (Spain)",
+        "Emerald (I)" => "Pokemon - Emerald Version (Italy)",
+        "Emerald (J)" => "Pokemon - Emerald Version (Japan)",
+        "Emerald (T-Eng)" => "Pokemon - Emerald Version (Japan, English Fan Translation)",
+
+        _ => "Unknown",
+    }
+}
+
+fn parse_rom_info(section_name: &str, section_content: &str) -> RomInfo {
+    let crc32 = parse_hex_u32(parse_field(section_content, "CRC32").unwrap());
+    let name = friendly_name(section_name).to_string();
+    let wild_pokemon_table_offset =
+        parse_hex_u32(parse_field(section_content, "WildPokemon").unwrap());
+    let starter_pokemon_offset =
+        parse_hex_u32(parse_field(section_content, "StarterPokemon").unwrap());
+    let trainer_data_offset = parse_hex_u32(parse_field(section_content, "TrainerData").unwrap());
+    let trainer_entry_size: u32 = parse_field(section_content, "TrainerEntrySize")
+        .unwrap()
+        .parse()
+        .unwrap();
+    let trainer_count = parse_hex_u32(parse_field(section_content, "TrainerCount").unwrap());
+    let mossdeep_steven_offset =
+        parse_field(section_content, "MossdeepStevenTeamOffset").map(parse_hex_u32);
+
+    let static_encounters = section_content
+        .lines()
+        .filter(|l| l.starts_with("StaticPokemon{}="))
+        .map(parse_static_pokemon_line)
+        .collect::<Vec<StaticEncounter>>();
+
+    RomInfo {
+        crc32,
+        name,
+        wild_pokemon_table_offset,
+        starter_pokemon_offset,
+        static_encounters,
+        trainer_data_offset,
+        trainer_entry_size,
+        trainer_count,
+        mossdeep_steven_offset,
+    }
+}
+
+/// Returns all known Gen3 ROMs, parsed from the INI once and cached for the program's lifetime.
+fn known_roms() -> &'static Vec<RomInfo> {
+    static ROMS: OnceLock<Vec<RomInfo>> = OnceLock::new();
+    ROMS.get_or_init(|| {
+        let sections = split_section(RAW_INI);
+        sections
+            .iter()
+            // sections that only inherit CRC32 via CopyFrom (e.g. "Emerald (T-Eng)") can't be
+            // told apart from the ROM they copy from, so they're not identifiable by hash
+            .filter(|(_, content)| parse_field(content, "CRC32").is_some())
+            .map(|(name, content)| {
+                let resolved = resolve_section_content(&sections, content);
+                parse_rom_info(name, &resolved)
+            })
+            .collect()
+    })
+}
+
+/// Resolves a section's `CopyFrom` chain, filling in any keys missing from `content`
+/// with the (recursively resolved) values of the section it copies from. (WIP)
+fn resolve_section_content(sections: &[(&str, &str)], content: &str) -> String {
+    if let Some(parent_name) = parse_field(content, "CopyFrom") {
+        let parent_content = sections
+            .iter()
+            .find(|(s, _)| *s == parent_name)
+            .map(|(_, s)| s)
+            .expect("CopyFrom points to a section, that does not exist");
+        let resolved_parent = resolve_section_content(sections, *parent_content);
+        let mut result = content.to_string();
+        for line in resolved_parent.lines() {
+            if let Some((key, _)) = line.split_once('=') {
+                if parse_field(content, key).is_none() {
+                    result.push('\n');
+                    result.push_str(line);
+                }
+            }
+        }
+        result
+    } else {
+        content.to_string()
+    }
+}
+
+/// Finds the `RomInfo` for a ROM by its CRC32 hash, if it's a known Gen3 ROM.
+pub fn lookup_rom(hash: u32) -> Option<&'static RomInfo> {
+    known_roms().iter().find(|info| info.crc32 == hash)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_known_crc32_resolves_to_its_own_entry() {
+        for info in known_roms() {
+            let found = lookup_rom(info.crc32).expect("a known CRC32 must resolve via lookup_rom");
+            assert_eq!(found.name, info.name);
+        }
+    }
+
+    #[test]
+    fn unknown_crc32_returns_none() {
+        // not one of the CRC32 values in known_roms()
+        assert!(lookup_rom(0xDEAD_BEEF).is_none());
+    }
+
+    #[test]
+    fn crc32_keys_are_unique() {
+        let roms = known_roms();
+        for (i, info_a) in roms.iter().enumerate() {
+            for info_b in &roms[i + 1..] {
+                assert_ne!(
+                    info_a.crc32, info_b.crc32,
+                    "duplicate CRC32 key in known_roms() — two entries would be indistinguishable"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn every_known_rom_has_nonzero_core_offsets() {
+        for info in known_roms() {
+            assert_ne!(
+                info.wild_pokemon_table_offset, 0,
+                "{}: wild_pokemon_table_offset is 0",
+                info.name
+            );
+            assert_ne!(
+                info.starter_pokemon_offset, 0,
+                "{}: starter_pokemon_offset is 0",
+                info.name
+            );
+            assert_ne!(
+                info.trainer_data_offset, 0,
+                "{}: trainer_data_offset is 0",
+                info.name
+            );
+        }
+    }
+
+    #[test]
+    fn every_known_rom_has_static_encounters() {
+        for info in known_roms() {
+            assert!(
+                !info.static_encounters.is_empty(),
+                "{}: static_encounters is empty",
+                info.name
+            );
+        }
+    }
+
+    #[test]
+    fn only_emerald_roms_have_mossdeep_steven_offset() {
+        for info in known_roms() {
+            let is_emerald = info.name.contains("Emerald");
+            assert_eq!(
+                info.mossdeep_steven_offset.is_some(),
+                is_emerald,
+                "{}: mossdeep_steven_offset presence should match whether this is an Emerald ROM",
+                info.name
+            );
+        }
+    }
+}

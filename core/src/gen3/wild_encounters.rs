@@ -5,7 +5,7 @@ use rand::rngs::StdRng;
 use wasm_bindgen::prelude::wasm_bindgen;
 use wasm_bindgen::JsValue;
 use crate::rom_registry::*;
-use crate::starters::randomize_starters;
+use crate::gen3::starters::randomize_starters;
 
 pub struct WildPokemonHeader {
     pub map_group: u8,

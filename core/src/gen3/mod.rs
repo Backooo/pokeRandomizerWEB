@@ -1,4 +1,93 @@
+use rand::{Rng, rngs::StdRng};
+
 pub mod starters;
 pub mod static_encounters;
 pub mod trainer_battles;
 pub mod wild_encounters;
+
+pub trait HasSpecies {
+    fn set_species(&mut self, species: u16);
+}
+
+pub fn set_random<T: HasSpecies>(slots: &mut Vec<T>, valid_species: &[u16], rng: &mut StdRng) {
+    for pokemon in slots {
+        let index = rng.gen_range(0..valid_species.len());
+        pokemon.set_species(valid_species[index]);
+    }
+}
+
+
+pub fn read_valid_species(rom: &[u8], pokedex_order_offset: usize, pokemon_count: usize) -> Vec<u16> {
+    let mut result = Vec::new();
+        for i in 1..=pokemon_count{
+            let byte_pos = pokedex_order_offset + (i-1)*2;
+            let dex_entry = u16::from_le_bytes(rom[byte_pos..byte_pos+2].try_into().unwrap());
+            if dex_entry != 0 {
+                result.push(i as u16);
+            }
+        }
+        result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn read_valid_species_filters_out_zero_entries() {
+        // internal IDs 1..=5, dex entries: 10, 0, 20, 0, 30
+        let mut buf = vec![0u8; 10];
+        buf[0..2].copy_from_slice(&10u16.to_le_bytes());
+        buf[2..4].copy_from_slice(&0u16.to_le_bytes());
+        buf[4..6].copy_from_slice(&20u16.to_le_bytes());
+        buf[6..8].copy_from_slice(&0u16.to_le_bytes());
+        buf[8..10].copy_from_slice(&30u16.to_le_bytes());
+
+        let valid = read_valid_species(&buf, 0, 5);
+
+        assert_eq!(valid, vec![1, 3, 5], "must keep the internal IDs, not the dex numbers, and skip zero entries");
+    }
+
+    #[test]
+    fn read_valid_species_returns_empty_when_every_entry_is_zero() {
+        let buf = vec![0u8; 6]; // 3 entries, all zero
+        let valid = read_valid_species(&buf, 0, 3);
+        assert!(valid.is_empty());
+    }
+
+    #[test]
+    fn read_valid_species_returns_every_id_when_none_are_zero() {
+        let mut buf = vec![0u8; 8]; // 4 entries
+        for i in 0..4usize {
+            buf[i * 2..i * 2 + 2].copy_from_slice(&((i as u16) + 1).to_le_bytes());
+        }
+
+        let valid = read_valid_species(&buf, 0, 4);
+
+        assert_eq!(valid, vec![1, 2, 3, 4]);
+    }
+
+    #[test]
+    fn read_valid_species_respects_a_nonzero_table_offset() {
+        let mut buf = vec![0xFFu8; 20]; // filler before and after the table
+        buf[10..12].copy_from_slice(&5u16.to_le_bytes());
+        buf[12..14].copy_from_slice(&0u16.to_le_bytes());
+
+        let valid = read_valid_species(&buf, 10, 2);
+
+        assert_eq!(valid, vec![1], "must read from pokedex_order_offset, not from 0");
+    }
+
+    #[test]
+    fn read_valid_species_stops_exactly_at_pokemon_count() {
+        // 3 entries in the table, but only ask for the first 2 -> the 3rd (nonzero) must not appear
+        let mut buf = vec![0u8; 6];
+        buf[0..2].copy_from_slice(&1u16.to_le_bytes());
+        buf[2..4].copy_from_slice(&2u16.to_le_bytes());
+        buf[4..6].copy_from_slice(&3u16.to_le_bytes());
+
+        let valid = read_valid_species(&buf, 0, 2);
+
+        assert_eq!(valid, vec![1, 2], "must not read past pokemon_count entries");
+    }
+}

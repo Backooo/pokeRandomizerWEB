@@ -14,6 +14,8 @@ pub struct RomInfo {
     pub trainer_entry_size: u32,
     pub trainer_count: u32,
     pub mossdeep_steven_offset: Option<u32>,
+    pub pokedex_order_offset: u32,
+    pub pokemon_count: u32,
 }
 
 const RAW_INI: &str = include_str!("../../../romentries/gen3_offsets.ini");
@@ -95,6 +97,11 @@ fn parse_rom_info(section_name: &str, section_content: &str) -> RomInfo {
     let trainer_count = parse_hex_u32(parse_field(section_content, "TrainerCount").unwrap());
     let mossdeep_steven_offset =
         parse_field(section_content, "MossdeepStevenTeamOffset").map(parse_hex_u32);
+    let pokedex_order_offset = parse_hex_u32(parse_field(section_content, "PokedexOrder").unwrap());
+    let pokemon_count: u32 = parse_field(section_content, "PokemonCount")
+        .unwrap()
+        .parse()
+        .unwrap();
 
     let static_encounters = section_content
         .lines()
@@ -112,6 +119,8 @@ fn parse_rom_info(section_name: &str, section_content: &str) -> RomInfo {
         trainer_entry_size,
         trainer_count,
         mossdeep_steven_offset,
+        pokedex_order_offset,
+        pokemon_count,
     }
 }
 
@@ -210,6 +219,16 @@ mod tests {
             assert_ne!(
                 info.trainer_data_offset, 0,
                 "{}: trainer_data_offset is 0",
+                info.name
+            );
+            assert_ne!(
+                info.pokedex_order_offset, 0,
+                "{}: pokedex_order_offset is 0",
+                info.name
+            );
+            assert_ne!(
+                info.pokemon_count, 0,
+                "{}: pokemon_count is 0",
                 info.name
             );
         }

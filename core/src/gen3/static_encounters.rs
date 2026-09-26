@@ -5,8 +5,8 @@ pub struct StaticEncounter {
     pub species_offsets: Vec<usize>,
 }
 
-pub fn randomize_static_encounter(rom : &mut Vec<u8>, encounter: &StaticEncounter, rng: &mut StdRng) {
-    let species: u16 = rng.gen_range(1..387);
+pub fn randomize_static_encounter(rom : &mut Vec<u8>, encounter: &StaticEncounter, valid_species: &[u16], rng: &mut StdRng) {
+    let species = valid_species[rng.gen_range(0..valid_species.len())];
     let bytes = species.to_le_bytes();
     for offset in &encounter.species_offsets {
         rom[*offset] = bytes[0];
@@ -14,9 +14,9 @@ pub fn randomize_static_encounter(rom : &mut Vec<u8>, encounter: &StaticEncounte
     }
 }
 
-pub fn randomize_static_encounters(rom : &mut Vec<u8>, encounters: &[StaticEncounter], rng: &mut StdRng) {
+pub fn randomize_static_encounters(rom : &mut Vec<u8>, encounters: &[StaticEncounter], valid_species: &[u16], rng: &mut StdRng) {
     for encounter in encounters {
-        randomize_static_encounter(rom, encounter, rng);
+        randomize_static_encounter(rom, encounter, valid_species, rng);
     }
 }
 
@@ -29,12 +29,16 @@ mod tests {
         u16::from_le_bytes([rom[offset], rom[offset + 1]])
     }
 
+    fn all_species() -> Vec<u16> {
+        (1..387).collect()
+    }
+
     #[test]
     fn writes_the_same_species_to_every_offset() {
         let encounter = StaticEncounter { name: "Test".to_string(), species_offsets: vec![10, 100, 250] };
         let mut rom = vec![0u8; 300];
         let mut rng = StdRng::seed_from_u64(3);
-        randomize_static_encounter(&mut rom, &encounter, &mut rng);
+        randomize_static_encounter(&mut rom, &encounter, &all_species(), &mut rng);
 
         let first = species_at(&rom, 10);
         assert_eq!(species_at(&rom, 100), first, "all offsets of one static encounter must get the same species");
@@ -48,10 +52,23 @@ mod tests {
         let encounter = StaticEncounter { name: "Single".to_string(), species_offsets: vec![5] };
         let mut rom = vec![0u8; 16];
         let mut rng = StdRng::seed_from_u64(1);
-        randomize_static_encounter(&mut rom, &encounter, &mut rng);
+        randomize_static_encounter(&mut rom, &encounter, &all_species(), &mut rng);
 
         let species = species_at(&rom, 5);
         assert!(species >= 1 && species < 387);
+    }
+
+    #[test]
+    fn only_picks_from_the_given_valid_species() {
+        let encounter = StaticEncounter { name: "Test".to_string(), species_offsets: vec![0] };
+        let mut rom = vec![0u8; 4];
+        let mut rng = StdRng::seed_from_u64(2);
+        let valid_species = vec![42u16, 99u16];
+
+        randomize_static_encounter(&mut rom, &encounter, &valid_species, &mut rng);
+
+        let species = species_at(&rom, 0);
+        assert!(species == 42 || species == 99, "species {} was not one of the valid entries", species);
     }
 
     #[test]
@@ -59,7 +76,7 @@ mod tests {
         let encounter = StaticEncounter { name: "Test".to_string(), species_offsets: vec![10] };
         let mut rom = vec![0xAAu8; 32];
         let mut rng = StdRng::seed_from_u64(4);
-        randomize_static_encounter(&mut rom, &encounter, &mut rng);
+        randomize_static_encounter(&mut rom, &encounter, &all_species(), &mut rng);
 
         assert!(rom[..10].iter().all(|&b| b == 0xAA));
         assert!(rom[12..].iter().all(|&b| b == 0xAA));
@@ -74,7 +91,7 @@ mod tests {
         ];
         let mut rom = vec![0xFFu8; 30];
         let mut rng = StdRng::seed_from_u64(9);
-        randomize_static_encounters(&mut rom, &encounters, &mut rng);
+        randomize_static_encounters(&mut rom, &encounters, &all_species(), &mut rng);
 
         for offset in [0usize, 10, 20] {
             let species = species_at(&rom, offset);

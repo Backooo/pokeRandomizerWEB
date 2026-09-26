@@ -11,7 +11,7 @@ mod gen3;
 
 use rom_registry::lookup_rom;
 
-use crate::gen3::{starters::randomize_starters, static_encounters::randomize_static_encounters, wild_encounters::randomize_all_encounters};
+use crate::gen3::{read_valid_species, starters::randomize_starters, static_encounters::randomize_static_encounters, trainer_battles::randomize_all_trainer_battles, wild_encounters::randomize_all_encounters};
 
 #[wasm_bindgen]
 pub fn return_length(input: &[u8]) -> usize {
@@ -39,8 +39,10 @@ pub fn randomize_rom(mut rom: Vec<u8>, seed: u64) -> Result<Vec<u8>, JsValue> {
         Some(info) => info,
         None => return Err(JsValue::from_str("Unknown ROM")),
     };
-    randomize_all_encounters(&mut rom, rom_info.wild_pokemon_table_offset.try_into().unwrap(), &mut rng);
-    randomize_starters(&mut rom, rom_info.starter_pokemon_offset.try_into().unwrap(), &mut rng);
-    randomize_static_encounters(&mut rom, &rom_info.static_encounters, &mut rng);
+    let valid_species = read_valid_species(&rom, rom_info.pokedex_order_offset.try_into().unwrap(), rom_info.pokemon_count.try_into().unwrap());
+    randomize_all_encounters(&mut rom, rom_info.wild_pokemon_table_offset.try_into().unwrap(), &valid_species, &mut rng);
+    randomize_starters(&mut rom, rom_info.starter_pokemon_offset.try_into().unwrap(), &valid_species, &mut rng);
+    randomize_static_encounters(&mut rom, &rom_info.static_encounters, &valid_species, &mut rng);
+    randomize_all_trainer_battles(&mut rom, rom_info.trainer_data_offset.try_into().unwrap(), rom_info.trainer_entry_size.try_into().unwrap(), rom_info.trainer_count.try_into().unwrap(), &valid_species, &mut rng);
     Ok(rom)
 }

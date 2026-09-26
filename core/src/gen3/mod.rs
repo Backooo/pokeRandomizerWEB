@@ -4,6 +4,7 @@ pub mod starters;
 pub mod static_encounters;
 pub mod trainer_battles;
 pub mod wild_encounters;
+pub mod constants;
 
 pub trait HasSpecies {
     fn set_species(&mut self, species: u16);
@@ -22,7 +23,7 @@ pub fn read_valid_species(rom: &[u8], pokedex_order_offset: usize, pokemon_count
         for i in 1..=pokemon_count{
             let byte_pos = pokedex_order_offset + (i-1)*2;
             let dex_entry = u16::from_le_bytes(rom[byte_pos..byte_pos+2].try_into().unwrap());
-            if dex_entry != 0 {
+            if (1..=386).contains(&dex_entry)  {
                 result.push(i as u16);
             }
         }
@@ -89,5 +90,22 @@ mod tests {
         let valid = read_valid_species(&buf, 0, 2);
 
         assert_eq!(valid, vec![1, 2], "must not read past pokemon_count entries");
+    }
+
+    #[test]
+    #[ignore = "requires a local Emerald (U) ROM file that is not checked into the repo"]
+    fn real_emerald_valid_species_excludes_the_placeholder_gap() {
+        let rom = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../roms/Pokemon - Emerald Version (USA, Europe).gba")).unwrap();
+        // Emerald (U): PokedexOrder=0x31DC82, PokemonCount=411
+        let valid = read_valid_species(&rom, 0x31DC82, 411);
+
+        // internal IDs 252..=276 are empty placeholders between Celebi and Treecko — these showed up as "?" in-game
+        for id in 252..=276u16 {
+            assert!(!valid.contains(&id), "placeholder internal ID {} must not be a valid species", id);
+        }
+        assert!(valid.contains(&251), "Celebi (last Gen2 species) must be valid");
+        assert!(valid.contains(&277), "Treecko (first Gen3 species) must be valid");
+        assert!(valid.contains(&411), "the last internal ID must be valid");
+        assert_eq!(valid.len(), 386, "Gen3 has exactly 386 species");
     }
 }

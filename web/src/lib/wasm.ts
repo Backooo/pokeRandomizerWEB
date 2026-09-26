@@ -1,4 +1,4 @@
-import init, { randomize_rom, rom_hash, rom_info } from "../pkg/core";
+import init, { Options, randomize_rom, rom_hash, rom_info } from "../pkg/core";
 
 const UNKNOWN_ROM_NAME = "Unknown ROM";
 
@@ -24,7 +24,24 @@ export async function detectRom(bytes: Uint8Array): Promise<RomDetection> {
   return { hash, name, supported: name !== UNKNOWN_ROM_NAME };
 }
 
-export async function randomizeRom(bytes: Uint8Array, seed: bigint): Promise<Uint8Array> {
+export interface RandomizeOptions {
+  wildPokemon: boolean;
+  starters: boolean;
+  staticEncounters: boolean;
+  trainers: boolean;
+}
+
+export async function randomizeRom(
+  bytes: Uint8Array,
+  seed: bigint,
+  options: RandomizeOptions,
+): Promise<Uint8Array> {
   await ensureInit();
-  return randomize_rom(bytes, seed);
+  // randomize_rom takes ownership of the wasm-side Options, so build a fresh one per call
+  const wasmOptions = new Options();
+  wasmOptions.randomize_wild_pokemon = options.wildPokemon;
+  wasmOptions.randomize_starter = options.starters;
+  wasmOptions.randomize_static_encounters = options.staticEncounters;
+  wasmOptions.randomize_trainer_battles = options.trainers;
+  return randomize_rom(bytes, seed, wasmOptions);
 }

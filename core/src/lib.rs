@@ -1,17 +1,39 @@
-
-
-
+use crc32fast::*;
 use rand::{SeedableRng, rngs::StdRng};
 use wasm_bindgen::prelude::*;
-use crc32fast::*;
 
+mod gen3;
 mod ini;
 mod rom_registry;
-mod gen3;
 
 use rom_registry::lookup_rom;
 
-use crate::gen3::{read_valid_species, starters::randomize_starters, static_encounters::randomize_static_encounters, trainer_battles::randomize_all_trainer_battles, wild_encounters::randomize_all_encounters};
+use crate::gen3::{
+    read_valid_species, starters::randomize_starters,
+    static_encounters::randomize_static_encounters, trainer_battles::randomize_all_trainer_battles,
+    wild_encounters::randomize_all_encounters,
+};
+
+#[wasm_bindgen]
+pub struct Options {
+    pub randomize_wild_pokemon: bool,
+    pub randomize_starter: bool,
+    pub randomize_static_encounters: bool,
+    pub randomize_trainer_battles: bool,
+}
+
+#[wasm_bindgen]
+impl Options {
+    #[wasm_bindgen(constructor)]
+    pub fn new() -> Options {
+        Options {
+            randomize_wild_pokemon: true,
+            randomize_starter: true,
+            randomize_static_encounters: true,
+            randomize_trainer_battles: true,
+        }
+    }
+}
 
 #[wasm_bindgen]
 pub fn return_length(input: &[u8]) -> usize {
@@ -28,21 +50,172 @@ pub fn rom_info(input: &[u8]) -> String {
     let h = hash(input);
     match lookup_rom(h) {
         Some(info) => info.name.to_string(),
-        None => "Unknown ROM".to_string()
+        None => "Unknown ROM".to_string(),
     }
 }
 
 #[wasm_bindgen]
-pub fn randomize_rom(mut rom: Vec<u8>, seed: u64) -> Result<Vec<u8>, JsValue> {
+pub fn randomize_rom(mut rom: Vec<u8>, seed: u64, options: Options) -> Result<Vec<u8>, JsValue> {
     let mut rng = StdRng::seed_from_u64(seed);
     let rom_info = match lookup_rom(hash(&rom)) {
         Some(info) => info,
         None => return Err(JsValue::from_str("Unknown ROM")),
     };
-    let valid_species = read_valid_species(&rom, rom_info.pokedex_order_offset.try_into().unwrap(), rom_info.pokemon_count.try_into().unwrap());
-    randomize_all_encounters(&mut rom, rom_info.wild_pokemon_table_offset.try_into().unwrap(), &valid_species, &mut rng);
-    randomize_starters(&mut rom, rom_info.starter_pokemon_offset.try_into().unwrap(), &valid_species, &mut rng);
-    randomize_static_encounters(&mut rom, &rom_info.static_encounters, &valid_species, &mut rng);
-    randomize_all_trainer_battles(&mut rom, rom_info.trainer_data_offset.try_into().unwrap(), rom_info.trainer_entry_size.try_into().unwrap(), rom_info.trainer_count.try_into().unwrap(), &valid_species, &mut rng);
+    let valid_species = read_valid_species(
+        &rom,
+        rom_info.pokedex_order_offset.try_into().unwrap(),
+        rom_info.pokemon_count.try_into().unwrap(),
+    );
+    if options.randomize_wild_pokemon {
+        randomize_all_encounters(
+            &mut rom,
+            rom_info.wild_pokemon_table_offset.try_into().unwrap(),
+            &valid_species,
+            &mut rng,
+        );
+    }
+    if options.randomize_starter {
+        randomize_starters(
+            &mut rom,
+            rom_info.starter_pokemon_offset.try_into().unwrap(),
+            &valid_species,
+            &mut rng,
+        );
+    }
+    if options.randomize_static_encounters {
+        randomize_static_encounters(
+            &mut rom,
+            &rom_info.static_encounters,
+            &valid_species,
+            &mut rng,
+        );
+    }
+    if options.randomize_trainer_battles {
+        randomize_all_trainer_battles(
+            &mut rom,
+            rom_info.trainer_data_offset.try_into().unwrap(),
+            rom_info.trainer_entry_size.try_into().unwrap(),
+            rom_info.trainer_count.try_into().unwrap(),
+            &valid_species,
+            &mut rng,
+        );
+    }
     Ok(rom)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::gen3::trainer_battles::{read_trainer_header, read_trainer_pokemon_slots};
+    use crate::gen3::wild_encounters::{read_all_headers, read_info};
+
+    const ROM_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../roms/");
+    const FORCED: u16 = 411; // last valid internal ID (Chimecho) — edge of the scrambled Gen3 range
+
+    fn species_at(rom: &[u8], offset: usize) -> u16 {
+        u16::from_le_bytes([rom[offset], rom[offset + 1]])
+    }
+
+    /// Forces every randomizer to write the same species, then checks the actual ROM bytes at
+    /// every location. A leftover original species = missed offset; a wrong value = wrong write.
+    /// Also writes `roms/forced-411.gba` so the result can be checked in an emulator.
+    #[test]
+    #[ignore = "requires a local Emerald (U) ROM file that is not checked into the repo"]
+    fn forcing_one_species_reaches_every_location_in_a_real_rom() {
+        let mut rom = std::fs::read(format!(
+            "{ROM_DIR}Pokemon - Emerald Version (USA, Europe).gba"
+        ))
+        .unwrap();
+        let info = lookup_rom(hash(&rom)).expect("Emerald (U) must be a known ROM");
+        let forced = [FORCED];
+        let mut rng = StdRng::seed_from_u64(0);
+
+        let wild_offset = info.wild_pokemon_table_offset as usize;
+        let starter_offset = info.starter_pokemon_offset as usize;
+        let trainer_offset = info.trainer_data_offset as usize;
+        let entry_size = info.trainer_entry_size as usize;
+        let trainer_count = info.trainer_count as usize;
+
+        randomize_all_encounters(&mut rom, wild_offset, &forced, &mut rng);
+        randomize_starters(&mut rom, starter_offset, &forced, &mut rng);
+        randomize_static_encounters(&mut rom, &info.static_encounters, &forced, &mut rng);
+        randomize_all_trainer_battles(
+            &mut rom,
+            trainer_offset,
+            entry_size,
+            trainer_count,
+            &forced,
+            &mut rng,
+        );
+
+        // wild: (slot count per type) land 12, water 5, rock smash 5, fishing 10
+        let mut wild_slots = 0;
+        for header in read_all_headers(&rom, wild_offset) {
+            let types = [
+                (header.land_mons_offset, 12),
+                (header.water_mons_offset, 5),
+                (header.rock_smash_mons_offset, 5),
+                (header.fishing_mons_offset, 10),
+            ];
+            for (info_offset, count) in types {
+                let Some(info_offset) = info_offset else {
+                    continue;
+                };
+                let slots = read_info(&rom, info_offset as usize).wild_pokemon_offset as usize;
+                for i in 0..count {
+                    assert_eq!(
+                        species_at(&rom, slots + i * 4 + 2),
+                        FORCED,
+                        "wild slot at {:#x}",
+                        slots + i * 4
+                    );
+                    wild_slots += 1;
+                }
+            }
+        }
+        assert!(wild_slots > 0);
+
+        for i in 0..3 {
+            assert_eq!(
+                species_at(&rom, starter_offset + i * 2),
+                FORCED,
+                "starter {}",
+                i
+            );
+        }
+
+        for encounter in &info.static_encounters {
+            for &offset in &encounter.species_offsets {
+                assert_eq!(
+                    species_at(&rom, offset),
+                    FORCED,
+                    "static '{}' at {:#x}",
+                    encounter.name,
+                    offset
+                );
+            }
+        }
+
+        let mut trainer_mons = 0;
+        for i in 0..trainer_count {
+            let header = read_trainer_header(&rom, trainer_offset + i * entry_size);
+            let step = if header.poke_data_type & 1 != 0 {
+                16
+            } else {
+                8
+            };
+            for mon in read_trainer_pokemon_slots(
+                &rom,
+                header.pokemon_offset,
+                header.num_pokemon as usize,
+                step,
+            ) {
+                assert_eq!(mon.species, FORCED, "trainer {}", i);
+                trainer_mons += 1;
+            }
+        }
+        assert!(trainer_mons > 0);
+
+        std::fs::write(format!("{ROM_DIR}forced-{FORCED}.gba"), &rom).unwrap();
+    }
 }

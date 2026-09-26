@@ -4,6 +4,8 @@ import { ScanlineOverlay } from "./components/ScanlineOverlay";
 import { UploadZone } from "./components/UploadZone";
 import { RomBadge } from "./components/RomBadge";
 import { SeedControl } from "./components/SeedControl";
+import { OptionsPanel } from "./components/OptionsPanel";
+import { SupportedGames } from "./components/SupportedGames";
 import { RandomizeButton } from "./components/RandomizeButton";
 import { ResultPanel } from "./components/ResultPanel";
 import { ErrorBanner } from "./components/ErrorBanner";
@@ -11,12 +13,13 @@ import { Footer } from "./components/Footer";
 import "./App.css";
 
 function App() {
-  const { state, loadFile, setSeed, shuffleSeed, runRandomize, randomizeWithNewSeed, reset } =
+  const { state, loadFile, setSeed, shuffleSeed, setOptions, runRandomize, randomizeWithNewSeed, reset } =
     useRandomizerApp();
 
   const hasFile = state.phase !== "idle";
   const isDone = state.phase === "done";
   const isBusy = state.phase === "reading" || state.phase === "randomizing";
+  const nothingSelected = !Object.values(state.options).some(Boolean);
 
   return (
     <div className="page">
@@ -27,11 +30,12 @@ function App() {
         <Header />
 
         <main className="hero">
-          <p className="hero__eyebrow">GEN III · GBA</p>
+          <p className="hero__eyebrow">NUZLOCKE RANDOMIZER</p>
           <h1 className="hero__title">Randomize your ROM.</h1>
           <p className="hero__subtitle">
-            Wild encounters, starters &amp; static encounters — shuffled entirely on your device.
+            Wild Pokémon, starters, legendaries &amp; trainer teams — shuffled entirely on your device.
           </p>
+          <SupportedGames />
 
           <section className="card" aria-live="polite">
             {!hasFile && <UploadZone onFile={loadFile} />}
@@ -48,11 +52,13 @@ function App() {
 
                 {state.errorMessage && <ErrorBanner message={state.errorMessage} />}
 
+                <OptionsPanel value={state.options} onChange={setOptions} disabled={isBusy} />
+
                 <SeedControl value={state.seed} onChange={setSeed} onShuffle={shuffleSeed} disabled={isBusy} />
 
                 <RandomizeButton
                   onClick={() => void runRandomize()}
-                  disabled={!state.romSupported || isBusy}
+                  disabled={!state.romSupported || isBusy || nothingSelected}
                   loading={state.phase === "randomizing"}
                 />
               </div>

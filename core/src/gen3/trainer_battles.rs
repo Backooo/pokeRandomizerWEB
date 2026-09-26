@@ -1,6 +1,7 @@
 use rand::rngs::StdRng;
 use crate::gen3::HasSpecies;
 use crate::gen3::set_random;
+use crate::gen3::constants::START_ADDRESS;
 
 
 pub struct TrainerHeader {
@@ -26,7 +27,7 @@ pub fn read_trainer_header(rom: &[u8], offset: usize) -> TrainerHeader {
     // dummy/unused trainer slots (num_pokemon == 0) store a null pointer here; saturating_sub
     // avoids an underflow panic on those — the offset is never read when num_pokemon is 0 anyway
     let pokemon_offset = u32::from_le_bytes(rom[offset+0x024..offset+0x028].try_into().unwrap())
-        .saturating_sub(0x08000000) as usize;
+        .saturating_sub(START_ADDRESS) as usize;
 
     TrainerHeader { poke_data_type, num_pokemon, pokemon_offset }
 }
@@ -184,7 +185,7 @@ mod tests {
         let mut rom = vec![0u8; 40 + 16];
         rom[0] = 0; // poke_data_type: no items, no custom moves -> 8-byte step
         rom[0x20] = 2; // num_pokemon
-        rom[0x24..0x28].copy_from_slice(&(0x08000000u32 + 40).to_le_bytes());
+        rom[0x24..0x28].copy_from_slice(&(START_ADDRESS + 40).to_le_bytes());
 
         rom[40 + 2] = 5;
         rom[40 + 4..40 + 6].copy_from_slice(&1u16.to_le_bytes());
@@ -208,7 +209,7 @@ mod tests {
             let mut rom = vec![0u8; 40 + 8];
             rom[0] = 0;
             rom[0x20] = 1;
-            rom[0x24..0x28].copy_from_slice(&(0x08000000u32 + 40).to_le_bytes());
+            rom[0x24..0x28].copy_from_slice(&(START_ADDRESS + 40).to_le_bytes());
             rom[40 + 2] = 7;
             rom[40 + 4..40 + 6].copy_from_slice(&1u16.to_le_bytes());
             rom
@@ -237,7 +238,7 @@ mod tests {
             rom[header_offset + 0x20] = 1; // num_pokemon
             let party_offset = 80 + i * 8;
             rom[header_offset + 0x24..header_offset + 0x28]
-                .copy_from_slice(&(0x08000000u32 + party_offset as u32).to_le_bytes());
+                .copy_from_slice(&(START_ADDRESS + party_offset as u32).to_le_bytes());
             rom[party_offset + 2] = 7; // level
             rom[party_offset + 4..party_offset + 6].copy_from_slice(&1u16.to_le_bytes());
         }
@@ -256,7 +257,7 @@ mod tests {
     #[test]
     #[ignore = "requires a local Emerald (U) ROM file that is not checked into the repo"]
     fn randomize_all_trainer_battles_against_a_real_rom_preserves_levels() {
-        let original = std::fs::read("C:/Users/cihan/Desktop/Projects/pokeRandomizerWEB/roms/Pokemon - Emerald Version (USA, Europe).gba").unwrap();
+        let original = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../roms/Pokemon - Emerald Version (USA, Europe).gba")).unwrap();
         let mut randomized = original.clone();
         let valid_species = crate::gen3::read_valid_species(&original, 0x31DC82, 411);
         let mut rng = StdRng::seed_from_u64(1);

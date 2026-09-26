@@ -8,7 +8,7 @@ export function Header() {
         <PokeballIcon className="header__ball" aria-hidden="true" />
         <span className="header__wordmark">PKMN RANDOMIZER</span>
       </div>
-      <span className="header__tag">v0.1 · Emerald</span>
+      <span className="header__tag">v0.2 · beta</span>
     </header>
   );
 }

@@ -1,0 +1,52 @@
+.gens {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin: 22px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.gens__item {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg-elevated);
+  font-size: 12.5px;
+}
+
+.gens__dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--accent);
+  box-shadow: 0 0 8px var(--accent);
+}
+
+.gens__gen {
+  font-weight: 600;
+  color: var(--text);
+}
+
+.gens__games {
+  color: var(--text-muted);
+}
+
+.gens__item--soon {
+  border-style: dashed;
+  background: transparent;
+}
+
+.gens__item--soon .gens__dot {
+  background: var(--text-faint);
+  box-shadow: none;
+}
+
+.gens__item--soon .gens__gen,
+.gens__item--soon .gens__games {
+  color: var(--text-faint);
+}

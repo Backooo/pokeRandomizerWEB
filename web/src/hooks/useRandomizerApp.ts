@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useReducer, useRef } from "react";
 import { detectRom, randomizeRom } from "../lib/wasm";
+import type { RandomizeOptions } from "../lib/wasm";
 
 export type Phase = "idle" | "reading" | "ready" | "randomizing" | "done" | "error";
 
@@ -9,6 +10,7 @@ interface State {
   romName: string | null;
   romSupported: boolean;
   seed: string;
+  options: RandomizeOptions;
   downloadUrl: string | null;
   downloadFileName: string | null;
   errorMessage: string | null;
@@ -19,12 +21,21 @@ type Action =
   | { type: "ROM_DETECTED"; romName: string; supported: boolean }
   | { type: "FILE_FAILED"; message: string }
   | { type: "SEED_CHANGED"; seed: string }
+  | { type: "OPTIONS_CHANGED"; options: RandomizeOptions }
   | { type: "RANDOMIZE_START" }
   | { type: "RANDOMIZE_SUCCESS"; downloadUrl: string; downloadFileName: string }
   | { type: "RANDOMIZE_FAILED"; message: string }
   | { type: "RESET" };
 
 const MAX_SEED_DIGITS = 19; // safely inside u64::MAX (20 digits) for any 19-digit value
+
+// mirrors Options::new() on the Rust side: everything on
+export const ALL_OPTIONS: RandomizeOptions = {
+  wildPokemon: true,
+  starters: true,
+  staticEncounters: true,
+  trainers: true,
+};
 
 function randomSeed(): string {
   return Math.floor(Math.random() * 1_000_000_000).toString();
@@ -37,6 +48,7 @@ function freshState(): State {
     romName: null,
     romSupported: false,
     seed: randomSeed(),
+    options: ALL_OPTIONS,
     downloadUrl: null,
     downloadFileName: null,
     errorMessage: null,
@@ -46,13 +58,21 @@ function freshState(): State {
 function reducer(state: State, action: Action): State {
   switch (action.type) {
     case "FILE_READ_START":
-      return { ...freshState(), seed: state.seed, phase: "reading", fileName: action.fileName };
+      return {
+        ...freshState(),
+        seed: state.seed,
+        options: state.options,
+        phase: "reading",
+        fileName: action.fileName,
+      };
     case "ROM_DETECTED":
       return { ...state, phase: "ready", romName: action.romName, romSupported: action.supported };
     case "FILE_FAILED":
       return { ...state, phase: "error", errorMessage: action.message };
     case "SEED_CHANGED":
       return { ...state, seed: action.seed };
+    case "OPTIONS_CHANGED":
+      return { ...state, options: action.options };
     case "RANDOMIZE_START":
       return { ...state, phase: "randomizing", errorMessage: null };
     case "RANDOMIZE_SUCCESS":
@@ -124,14 +144,14 @@ export function useRandomizerApp() {
   // (generates + applies a seed and randomizes with it in one step) so neither
   // path risks reading a stale `state.seed` from a closure.
   const performRandomize = useCallback(
-    async (seedStr: string) => {
+    async (seedStr: string, options: RandomizeOptions) => {
       const bytes = romBytesRef.current;
       if (!bytes) return;
 
       dispatch({ type: "RANDOMIZE_START" });
       try {
         const seedValue = seedStr.length > 0 ? BigInt(seedStr) : 0n;
-        const result = await randomizeRom(bytes, seedValue);
+        const result = await randomizeRom(bytes, seedValue, options);
         const blob = new Blob([result.buffer as ArrayBuffer], { type: "application/octet-stream" });
 
         revokeLastUrl();
@@ -150,13 +170,20 @@ export function useRandomizerApp() {
     [revokeLastUrl],
   );
 
-  const runRandomize = useCallback(() => performRandomize(state.seed), [performRandomize, state.seed]);
+  const runRandomize = useCallback(
+    () => performRandomize(state.seed, state.options),
+    [performRandomize, state.seed, state.options],
+  );
 
   const randomizeWithNewSeed = useCallback(() => {
     const seed = randomSeed();
     dispatch({ type: "SEED_CHANGED", seed });
-    return performRandomize(seed);
-  }, [performRandomize]);
+    return performRandomize(seed, state.options);
+  }, [performRandomize, state.options]);
+
+  const setOptions = useCallback((options: RandomizeOptions) => {
+    dispatch({ type: "OPTIONS_CHANGED", options });
+  }, []);
 
   const reset = useCallback(() => {
     revokeLastUrl();
@@ -164,5 +191,14 @@ export function useRandomizerApp() {
     dispatch({ type: "RESET" });
   }, [revokeLastUrl]);
 
-  return { state, loadFile, setSeed, shuffleSeed, runRandomize, randomizeWithNewSeed, reset };
+  return {
+    state,
+    loadFile,
+    setSeed,
+    shuffleSeed,
+    setOptions,
+    runRandomize,
+    randomizeWithNewSeed,
+    reset,
+  };
 }

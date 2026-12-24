@@ -1,6 +1,8 @@
 //! What Gen 4 and Gen 5 store the same way: species are National Dex numbers, base stats sit in
 //! one NARC member per species, scripted encounters name their species in the `Scripts` NARC.
 
+use std::ops::Range;
+
 use rand::rngs::StdRng;
 
 use super::{NdsRom, NdsView};
@@ -26,13 +28,16 @@ pub fn species_pool(rom: &[u8], stats_narc: &str, count: u16, options: &Options)
     Ok(SpeciesPool::new(species, totals, options.legendaries_stay_legendary.then(|| LEGENDARIES.to_vec())))
 }
 
+/// Where `len` bytes at a `(Scripts member, offset)` entry lie in the ROM, if inside the member.
+pub fn script_position(scripts: &[Range<usize>], (member, offset): (u16, usize), len: usize) -> Option<usize> {
+    let range = scripts.get(member as usize)?;
+    (range.start + offset + len <= range.end).then_some(range.start + offset)
+}
+
 /// Each static encounter writes one new species to all its script places and resets its forme.
 pub fn randomize_statics(nds: &mut NdsRom, scripts_narc: &str, statics: &[DsStatic], pool: &SpeciesPool, rng: &mut StdRng) -> Result<(), String> {
     let scripts = nds.view().narc_members(scripts_narc)?;
-    let at = |(member, offset): (u16, usize), len: usize| {
-        let range = scripts.get(member as usize)?;
-        (range.start + offset + len <= range.end).then_some(range.start + offset)
-    };
+    let at = |entry, len| script_position(&scripts, entry, len);
     for encounter in statics {
         let Some(first) = at(encounter.species[0], 2) else { continue };
         let species = pool.pick(read_u16(&nds.bytes, first), rng);

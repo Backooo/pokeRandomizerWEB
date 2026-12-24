@@ -4,7 +4,7 @@
 use std::sync::OnceLock;
 
 use super::{DsStatic, ds_files, ds_statics, friendly_name};
-use super::DS_LISTS;
+use super::{DS_LISTS, DsRoamer, ds_roamers, hex_bytes, ini_number};
 use crate::ini::{parse_field, resolve_copy_from, split_section};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -27,6 +27,15 @@ pub struct Gen4RomInfo {
     pub statics: Vec<DsStatic>,
     /// Members of the `ExtraEncounters` NARC that are honey trees (Diamond/Pearl/Platinum).
     pub honey_trees: Vec<usize>,
+    pub roamers: Vec<DsRoamer>,
+    /// Diamond/Pearl: `RoamingPokemonFunctionStartOffset` in the ARM9.
+    pub roamer_function: Option<usize>,
+    /// Platinum/HGSS: UPR-FVX's `NewRoamerSubroutineTweak`, which lives in the extended ARM9.
+    pub roamer_patch: Option<&'static [u8]>,
+    /// UPR-FVX grows the ARM9's ITCM part by `Arm9PatchExtensionSize + Arm9RepointExtensionSize`
+    /// after the bytes `TCMCopyingPrefix`; the patch expects exactly that layout.
+    pub arm9_extension: usize,
+    pub tcm_prefix: Vec<u8>,
 }
 
 impl Gen4RomInfo {
@@ -58,6 +67,15 @@ fn parse_rom_info(section: &str, content: &str) -> Option<Gen4RomInfo> {
         starter_offset: parse_field(content, "StarterPokemonOffset").map(|o| crate::ini::parse_hex_u32(o) as usize),
         statics: ds_statics(content, &["StaticPokemon{}=", "StaticPokemonGameCorner{}="]),
         honey_trees,
+        roamers: ds_roamers(content),
+        roamer_function: ini_number(content, "RoamingPokemonFunctionStartOffset"),
+        roamer_patch: match parse_field(content, "NewRoamerSubroutineTweak") {
+            Some("hardcoded_statics/roamers/plat_roamers") => Some(include_bytes!("../../patches/roamers/plat_roamers.ips")),
+            Some("hardcoded_statics/roamers/hgss_roamers") => Some(include_bytes!("../../patches/roamers/hgss_roamers.ips")),
+            _ => None,
+        },
+        arm9_extension: ini_number(content, "Arm9PatchExtensionSize").unwrap_or(0) + ini_number(content, "Arm9RepointExtensionSize").unwrap_or(0),
+        tcm_prefix: parse_field(content, "TCMCopyingPrefix").map(hex_bytes).unwrap_or_default(),
     })
 }
 
@@ -116,5 +134,21 @@ mod tests {
         let starly = &diamond.statics[0];
         assert_eq!(starly.species, [(342, 0x261), (342, 0x2BE)], "Starly");
         assert_eq!(lookup_rom("CPUE", 1).unwrap().name, "Pokemon - Platinum Version (USA) (Rev 1)");
+    }
+
+    #[test]
+    fn roamers_come_with_the_patch_their_version_needs() {
+        let diamond = lookup_rom("ADAE", 5).unwrap();
+        assert_eq!((diamond.roamers.len(), diamond.roamer_function), (2, Some(0x60490)));
+        assert_eq!(diamond.roamers[0].genders, [(344, 0x1C)], "Mesprit");
+        for info in known_roms().iter().filter(|info| !info.roamers.is_empty()) {
+            let patched = match info.kind {
+                Gen4Kind::DiamondPearl => info.roamer_function.is_some(),
+                _ => info.roamer_patch.is_some() && info.arm9_extension > 0 && !info.tcm_prefix.is_empty(),
+            };
+            assert!(patched, "{}", info.name);
+        }
+        let platinum = lookup_rom("CPUE", 0).unwrap();
+        assert_eq!((platinum.roamers.len(), platinum.arm9_extension), (5, 624));
     }
 }

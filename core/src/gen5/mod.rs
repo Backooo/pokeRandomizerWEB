@@ -1,6 +1,8 @@
 //! Gen 5 (Black, White, Black 2, White 2): species are National Dex numbers, data lives in NARC
 //! archives, starters in the `Scripts` NARC. Layouts from UPR-FVX (`Gen5RomHandler`).
 
+pub mod roamers;
+
 use rand::{SeedableRng, rngs::StdRng};
 
 use crate::Options;
@@ -81,6 +83,10 @@ pub fn randomize(rom: Vec<u8>, seed: u64, options: &Options, info: &Gen5RomInfo,
     }
     if options.randomize_trainer_battles {
         randomize_trainers(&mut nds, info, pool, &mut rng)?;
+    }
+    // drawn last, so the other categories keep their results for a seed
+    if options.randomize_static_encounters {
+        roamers::randomize_roamers(&mut nds, info, pool, &mut rng)?;
     }
     Ok(nds.bytes)
 }

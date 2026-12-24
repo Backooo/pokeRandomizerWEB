@@ -2,6 +2,7 @@
 //! data lives in NARC archives, starters in an overlay (DPPt) or the ARM9 (HGSS).
 
 pub mod encounters;
+pub mod roamers;
 
 use rand::{SeedableRng, rngs::StdRng};
 
@@ -26,7 +27,7 @@ pub fn species_pool(rom: &[u8], info: &Gen4RomInfo, options: &Options) -> Result
     crate::nds::pokemon::species_pool(rom, info.file("PokemonStats")?, POKEMON_COUNT, options)
 }
 
-/// Same order as Gen 3: wild, starters, statics, trainers, all from one RNG.
+/// Same order as Gen 3: wild, starters, statics, trainers, roamers, all from one RNG.
 pub fn randomize(rom: Vec<u8>, seed: u64, options: &Options, info: &Gen4RomInfo, pool: &SpeciesPool) -> Result<Vec<u8>, String> {
     let mut nds = NdsRom::new(rom)?;
     let mut rng = StdRng::seed_from_u64(seed);
@@ -45,6 +46,10 @@ pub fn randomize(rom: Vec<u8>, seed: u64, options: &Options, info: &Gen4RomInfo,
     }
     if options.randomize_trainer_battles {
         randomize_trainers(&mut nds, info, pool, &mut rng)?;
+    }
+    // drawn last, so the other categories keep their results for a seed
+    if options.randomize_static_encounters {
+        roamers::randomize_roamers(&mut nds, info, pool, &mut rng)?;
     }
     Ok(nds.bytes)
 }

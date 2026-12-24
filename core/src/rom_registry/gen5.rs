@@ -4,7 +4,7 @@
 use std::sync::OnceLock;
 
 use super::{DsStatic, ds_files, ds_statics, friendly_name};
-use super::DS_LISTS;
+use super::{DS_LISTS, DsRoamer, ds_roamers, hex_bytes, ini_number};
 use crate::ini::{parse_field, parse_file_offsets, parse_number, resolve_copy_from, split_section};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -26,6 +26,11 @@ pub struct Gen5RomInfo {
     pub statics: Vec<DsStatic>,
     /// Which half of each Hidden Hollow entry belongs to this version (B2W2).
     pub hidden_hollow_index: Option<usize>,
+    /// Thundurus and Tornadus (Black/White): species in overlay `roamer_overlay`.
+    pub roamers: Vec<DsRoamer>,
+    pub roamer_overlay: Option<u32>,
+    /// `GetRoamerFlagOffsetStartOffset`: the overlay function UPR-FVX patches.
+    pub roamer_flag_function: Option<usize>,
 }
 
 impl Gen5RomInfo {
@@ -36,10 +41,6 @@ impl Gen5RomInfo {
 }
 
 const RAW_INI: &str = include_str!("../../../romentries/gen5_offsets.ini");
-
-fn hex_bytes(hex: &str) -> Vec<u8> {
-    (0..hex.len() / 2).filter_map(|i| u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).ok()).collect()
-}
 
 fn parse_rom_info(section: &str, content: &str) -> Option<Gen5RomInfo> {
     let kind = match parse_field(content, "Type")? {
@@ -59,6 +60,9 @@ fn parse_rom_info(section: &str, content: &str) -> Option<Gen5RomInfo> {
         starter_cry_prefix: parse_field(content, "StarterCryTablePrefix").map(hex_bytes).unwrap_or_default(),
         statics: ds_statics(content, &["StaticPokemon{}=", "StaticPokemonFakeBall{}="]),
         hidden_hollow_index: parse_field(content, "HiddenHollowIndex").and_then(parse_number).map(|n| n as usize),
+        roamers: ds_roamers(content),
+        roamer_overlay: ini_number(content, "RoamerOvlNumber").map(|n| n as u32),
+        roamer_flag_function: ini_number(content, "GetRoamerFlagOffsetStartOffset"),
     })
 }
 

@@ -9,7 +9,7 @@ pub mod pokemon;
 
 use std::ops::Range;
 
-use crate::bytes::{read_u16, read_u32};
+use crate::bytes::{read_u16, read_u32, write_u32};
 
 const HEADER_CRC: usize = 0x15E;
 const ARM9_OFFSET: usize = 0x20;
@@ -25,6 +25,34 @@ const OVERLAY_ENTRY_SIZE: usize = 32;
 const FIRST_DIRECTORY_ID: u16 = 0xF000;
 /// NitroSDK module parameters end with these two words; `compressed_static_end` sits 8 bytes before.
 const NITROCODE: [u8; 8] = [0x21, 0x06, 0xC0, 0xDE, 0xDE, 0xC0, 0x06, 0x21];
+const ITCM_LENGTH: u32 = 0x8000;
+
+/// UPR-FVX `extendARM9`: new code only survives in the part of the ARM9 that the game copies to
+/// ITCM (what follows is reused as RAM), so that part grows by `amount` bytes and everything
+/// after it moves back. `prefix` (ini `TCMCopyingPrefix`) ends right before the autoload pointers:
+/// where the copy table lies, where the ARM9 ends, where the ITCM part starts. The table, moved
+/// along, holds the ITCM part's size. Returns where the new space starts.
+pub fn extend_arm9(arm9: &mut Vec<u8>, amount: usize, prefix: &[u8], ram: u32) -> Result<usize, String> {
+    let pointers = arm9
+        .windows(prefix.len())
+        .position(|w| w == prefix)
+        .ok_or("Couldn't find the ARM9's autoload pointers.")?
+        + prefix.len();
+    let offset = |at: usize| read_u32(arm9, at).checked_sub(ram).map(|o| o as usize).filter(|&o| o + 8 <= arm9.len());
+    let (table, itcm) = offset(pointers).zip(offset(pointers + 8)).ok_or("The ARM9's autoload pointers look wrong.")?;
+    let itcm_size = read_u32(arm9, table + 4);
+    let space = itcm + itcm_size as usize;
+    if itcm_size + amount as u32 > ITCM_LENGTH || pointers >= space || table < space {
+        return Err("The ARM9's ITCM part can't grow that much.".into());
+    }
+    let old_len = arm9.len();
+    arm9.resize(old_len + amount, 0);
+    write_u32(arm9, pointers, ram + (table + amount) as u32);
+    write_u32(arm9, pointers + 4, ram + (old_len + amount) as u32);
+    write_u32(arm9, table + 4, itcm_size + amount as u32);
+    arm9.copy_within(space..old_len, space + amount);
+    Ok(space)
+}
 
 /// CRC-16/MODBUS, which the DS uses for its header checksum.
 pub fn crc16(data: &[u8]) -> u16 {
@@ -146,6 +174,11 @@ impl<'a> NdsView<'a> {
         start..start + read_u32(self.bytes, ARM9_SIZE) as usize
     }
 
+    /// Where the ARM9 is loaded in RAM (0x02000000 in every game here).
+    pub fn arm9_ram_address(&self) -> u32 {
+        read_u32(self.bytes, ARM9_RAM_ADDRESS)
+    }
+
     /// The ARM9 binary, decompressed if needed, plus the raw prefix length when it was compressed.
     pub fn arm9(&self) -> Result<(Vec<u8>, Option<usize>), String> {
         let raw = &self.bytes[self.arm9_range()];
@@ -218,31 +251,30 @@ impl NdsRom {
         Ok(())
     }
 
-    /// Writes a changed ARM9 back. A compressed ARM9 is compressed again and must fit into its old
-    /// place; the module parameters and header learn the new size.
+    /// Writes a changed ARM9 back, compressed again if it was. When it grew, everything after it
+    /// moves back; the header and (if compressed) the module parameters learn the new size.
     pub fn write_arm9(&mut self, data: &[u8], raw_prefix: Option<usize>) -> Result<(), String> {
         let range = self.view().arm9_range();
-        let Some(prefix) = raw_prefix else {
-            if data.len() != range.len() {
-                return Err("An uncompressed ARM9 can't change size.".into());
-            }
-            self.bytes[range].copy_from_slice(data);
-            return Ok(());
-        };
-        let encoded = blz::compress(data, prefix);
-        if blz::decompress(&encoded).ok().as_deref() != Some(data) {
-            return Err("Compressing the ARM9 again didn't round-trip.".into());
-        }
-        let params = data[..prefix]
-            .windows(NITROCODE.len())
-            .position(|w| w == NITROCODE)
-            .ok_or("No NitroSDK module parameters in the ARM9.")?;
-        let end_field = range.start + params - 8;
         let ram = read_u32(&self.bytes, ARM9_RAM_ADDRESS);
-        if read_u32(&self.bytes, end_field) != ram + range.len() as u32 {
-            return Err("The ARM9 module parameters don't match its size.".into());
-        }
-        // our compressor is a little worse than Nintendo's, so the ARM9 may need more room
+        let (encoded, end_field) = match raw_prefix {
+            None => (data.to_vec(), None),
+            Some(prefix) => {
+                let encoded = blz::compress(data, prefix);
+                if blz::decompress(&encoded).ok().as_deref() != Some(data) {
+                    return Err("Compressing the ARM9 again didn't round-trip.".into());
+                }
+                let params = data[..prefix]
+                    .windows(NITROCODE.len())
+                    .position(|w| w == NITROCODE)
+                    .ok_or("No NitroSDK module parameters in the ARM9.")?;
+                let end_field = range.start + params - 8;
+                if read_u32(&self.bytes, end_field) != ram + range.len() as u32 {
+                    return Err("The ARM9 module parameters don't match its size.".into());
+                }
+                (encoded, Some(end_field))
+            }
+        };
+        // new code makes an ARM9 longer, and our compressor is a little worse than Nintendo's
         let footer_len = if self.bytes.get(range.end..range.end + 4) == Some(&NITROCODE[..4]) { 12 } else { 0 };
         let footer = self.bytes[range.end..range.end + footer_len].to_vec();
         if encoded.len() > range.len() {
@@ -255,7 +287,9 @@ impl NdsRom {
         if new_end + footer_len < old_end {
             self.bytes[new_end + footer_len..old_end].fill(0xFF);
         }
-        self.set_u32(end_field, ram + encoded.len() as u32);
+        if let Some(end_field) = end_field {
+            self.set_u32(end_field, ram + encoded.len() as u32);
+        }
         self.set_u32(ARM9_SIZE, encoded.len() as u32);
         self.fix_header_crc();
         Ok(())
@@ -504,5 +538,35 @@ mod tests {
         assert!(again == code, "the ARM9 must read back as written, apart from the size field");
         assert_eq!(file_at(&rom, "after/arm9.bin"), &[0x5A; 300], "files behind the ARM9 moved with their FAT entries");
         assert_eq!(rom.view().overlay(0).unwrap(), vec![6; 40], "and the overlay table followed");
+    }
+
+    #[test]
+    fn extending_the_arm9_grows_its_itcm_part_and_moves_what_follows() {
+        const RAM: u32 = 0x0200_0000;
+        let prefix = [0xAB; 4];
+        // code with the autoload pointers, ITCM part (0x40), DTCM part (0x20), copy table
+        let mut arm9 = vec![0u8; 0x100];
+        arm9[0x10..0x14].copy_from_slice(&prefix);
+        let (itcm, dtcm, table) = (0x80usize, 0xC0usize, 0xE0usize);
+        write_u32(&mut arm9, 0x14, RAM + table as u32);
+        write_u32(&mut arm9, 0x18, RAM + 0x100);
+        write_u32(&mut arm9, 0x1C, RAM + itcm as u32);
+        write_u32(&mut arm9, table + 4, 0x40);
+        arm9[dtcm..dtcm + 0x20].fill(0xDD);
+
+        let space = extend_arm9(&mut arm9, 0x30, &prefix, RAM).unwrap();
+        assert_eq!((space, arm9.len()), (dtcm, 0x130));
+        assert_eq!(read_u32(&arm9, 0x14), RAM + table as u32 + 0x30, "the copy table moved");
+        assert_eq!(read_u32(&arm9, 0x18), RAM + 0x130, "the ARM9 end");
+        assert_eq!(read_u32(&arm9, table + 0x30 + 4), 0x70, "the ITCM part grew");
+        assert_eq!(&arm9[dtcm + 0x30..dtcm + 0x50], &[0xDD; 0x20], "the DTCM part moved back");
+
+        let mut builder = Builder::new();
+        builder.arm9 = vec![1; 0x100];
+        builder.files.push(("after/arm9.bin".into(), vec![0x5A; 30]));
+        let mut rom = NdsRom::new(builder.build()).unwrap();
+        rom.write_arm9(&arm9, None).unwrap();
+        assert_eq!(rom.view().arm9().unwrap().0, arm9, "an uncompressed ARM9 may grow as well");
+        assert_eq!(file_at(&rom, "after/arm9.bin"), &[0x5A; 30]);
     }
 }

@@ -5,7 +5,7 @@
 
 use rand::rngs::StdRng;
 
-use crate::bytes::{read_u16, write_u16};
+use crate::bytes::{read_u16, write_u16, write_u32};
 use crate::ips;
 use crate::rom_registry::RomInfo;
 use crate::species_pool::SpeciesPool;
@@ -37,10 +37,6 @@ pub fn roamer_patch(game: &str, find_maps_with_mon: Option<usize>, create_roamer
     }
 }
 
-fn write_u32(rom: &mut [u8], offset: usize, value: u32) {
-    rom[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
-}
-
 /// Ruby computes Latios as `0xCC << 1` in two functions; each gets a pc-relative constant instead.
 fn patch_ruby(rom: &mut [u8], find_maps_with_mon: usize, create_roamer: usize, latios: u16) {
     rom[find_maps_with_mon + 22] = 0x57; // ldr r2, [pc, #0x15C]: the second copy of 0x2000000
@@ -61,7 +57,7 @@ fn patch_emerald(rom: &mut [u8], create_roamer: usize, latios: u16) {
 
 /// Emerald's roamers take the species of their Southern Island statics (UPR links them), so it
 /// draws nothing; the other games draw one species per roamer.
-pub fn randomize_roamers(rom: &mut Vec<u8>, info: &RomInfo, pool: &SpeciesPool, rng: &mut StdRng) {
+pub fn randomize_roamers(rom: &mut [u8], info: &RomInfo, pool: &SpeciesPool, rng: &mut StdRng) {
     let Some(first) = info.roamers.first().map(|r| r.species_offsets[0]) else { return };
     let dex = |id: u16| read_u16(rom, info.pokedex_order_offset as usize + (id as usize - 1) * 2);
     let Some(latios) = (1..=info.pokemon_count as u16).find(|&id| dex(id) == LATIOS) else { return };
@@ -75,7 +71,8 @@ pub fn randomize_roamers(rom: &mut Vec<u8>, info: &RomInfo, pool: &SpeciesPool, 
         RoamerPatch::Emerald { create_roamer } if read_u16(rom, first) as u32 > info.pokemon_count => {
             patch_emerald(rom, create_roamer, latios)
         }
-        RoamerPatch::Frlg(patch) if read_u16(rom, first) == 0xFFFF => ips::apply(rom, patch),
+        // a ROM cut short has no room for it; its roamers stay
+        RoamerPatch::Frlg(patch) if read_u16(rom, first) == 0xFFFF && ips::apply(rom, patch, rom.len()..rom.len()).is_err() => return,
         _ => {}
     }
     for (i, roamer) in info.roamers.iter().enumerate() {
@@ -102,7 +99,7 @@ mod tests {
             panic!("FireRed (U) 1.0 has a patch");
         };
         let mut rom = vec![0xFF; 0xA80300];
-        ips::apply(&mut rom, patch);
+        ips::apply(&mut rom, patch, 0xA80300..0xA80300).unwrap();
         // Raikou, Entei, Suicune (internal = dex below 252), where the ini's RoamingPokemon{} say
         assert_eq!([read_u16(&rom, 0xA80224), read_u16(&rom, 0xA8021C), read_u16(&rom, 0xA80220)], [243, 244, 245]);
     }

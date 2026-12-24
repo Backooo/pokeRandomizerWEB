@@ -12,6 +12,10 @@ pub fn write_u16(bytes: &mut [u8], offset: usize, value: u16) {
     bytes[offset..offset + 2].copy_from_slice(&value.to_le_bytes());
 }
 
+pub fn write_u32(bytes: &mut [u8], offset: usize, value: u32) {
+    bytes[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+}
+
 /// Where `needle` starts, if it occurs exactly once in `haystack`.
 pub fn find_unique(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     if needle.is_empty() {

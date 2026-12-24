@@ -5,10 +5,8 @@ pub mod gen5;
 
 pub use gen3::{RomInfo, lookup_rom};
 
-use crate::ini::parse_file_offsets;
+use crate::ini::{parse_file_offsets, parse_number};
 
-/// A DS scripted encounter: the species sits as a `u16` at every `(Scripts member, offset)`, and
-/// each forme byte is reset when the species changes.
 /// The DS inis' lists and the flag that lets a section copy them (`resolve_copy_from`).
 pub const DS_LISTS: &[(&str, &str)] = &[
     ("StaticPokemon{}", "CopyStaticPokemon"),
@@ -17,9 +15,45 @@ pub const DS_LISTS: &[(&str, &str)] = &[
     ("RoamingPokemon{}", "CopyRoamingPokemon"),
 ];
 
+/// A DS scripted encounter: the species sits as a `u16` at every `(Scripts member, offset)`, and
+/// each forme byte is reset when the species changes.
 pub struct DsStatic {
     pub species: Vec<(u16, usize)>,
     pub forme: Vec<(u16, usize)>,
+}
+
+/// A roaming Pokémon: its species is a `u16` at every code offset (ARM9 in Gen 4, the roamer
+/// overlay in Gen 5) and every `(Scripts member, offset)`; Gen 4 scripts also give its gender.
+pub struct DsRoamer {
+    pub code: Vec<usize>,
+    pub scripts: Vec<(u16, usize)>,
+    pub genders: Vec<(u16, usize)>,
+}
+
+fn ds_roamers(content: &str) -> Vec<DsRoamer> {
+    content
+        .lines()
+        .filter(|line| line.starts_with("RoamingPokemon{}="))
+        .map(|line| DsRoamer {
+            code: line
+                .split_once("Species=[")
+                .and_then(|(_, rest)| rest.split_once(']'))
+                .map(|(list, _)| list.split(',').filter_map(|v| parse_number(v.trim())).map(|n| n as usize).collect())
+                .unwrap_or_default(),
+            scripts: parse_file_offsets(line, "Script"),
+            genders: parse_file_offsets(line, "Gender"),
+        })
+        .filter(|roamer| !roamer.code.is_empty())
+        .collect()
+}
+
+/// A number field without its `// comment`.
+fn ini_number(content: &str, key: &str) -> Option<usize> {
+    crate::ini::parse_field(content, key).and_then(|v| parse_number(v.split("//").next()?.trim())).map(|n| n as usize)
+}
+
+fn hex_bytes(hex: &str) -> Vec<u8> {
+    (0..hex.len() / 2).filter_map(|i| u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).ok()).collect()
 }
 
 /// The DS inis' `File<Name>=<path, crc>` lines as (name, path in the ROM's file system).

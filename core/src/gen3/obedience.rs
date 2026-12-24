@@ -19,9 +19,49 @@ pub fn patch_mew_deoxys_obedience(rom: &mut [u8]) -> bool {
     true
 }
 
+/// FRLG's evolution code refuses to evolve into species above Mew (151) without the National
+/// Dex: `cmp r0, #0x97` followed by `ble` (level-up) or `bls` (stones) to the "allowed" path.
+/// Values and the fix come from UPR-FVX (`levelEvoKantoDexCheckCode` etc.).
+const KANTO_DEX_CHECKS: [([u8; 4], u8); 2] = [([0x97, 0x28, 0x14, 0xDD], 0x14), ([0x97, 0x28, 0x08, 0xD9], 0x08)];
+const THUMB_NOP: [u8; 2] = [0xC0, 0x46];
+const THUMB_B: u8 = 0xE0; // unconditional branch, same offset field as the conditional one
+
+/// Lets FRLG evolve randomized Pokémon into non-Kanto species before the National Dex: each
+/// check becomes `nop; b <allowed>`. A pattern is only patched if it occurs exactly once, as
+/// UPR does. Returns how many checks were patched (FRLG has 2).
+pub fn patch_frlg_kanto_dex_evolutions(rom: &mut [u8]) -> usize {
+    let mut patched = 0;
+    for (pattern, jump) in KANTO_DEX_CHECKS {
+        let mut found = rom.windows(pattern.len()).enumerate().filter(|(_, w)| *w == pattern).map(|(i, _)| i);
+        if let (Some(pos), None) = (found.next(), found.next()) {
+            rom[pos..pos + 2].copy_from_slice(&THUMB_NOP);
+            rom[pos + 2..pos + 4].copy_from_slice(&[jump, THUMB_B]);
+            patched += 1;
+        }
+    }
+    patched
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn kanto_dex_checks_become_unconditional_jumps_when_they_occur_once() {
+        let mut rom = vec![0u8; 8];
+        rom.extend_from_slice(&[0x97, 0x28, 0x14, 0xDD, 0, 0, 0x97, 0x28, 0x08, 0xD9]);
+        assert_eq!(patch_frlg_kanto_dex_evolutions(&mut rom), 2);
+        assert_eq!(&rom[8..12], &[0xC0, 0x46, 0x14, 0xE0]);
+        assert_eq!(&rom[14..18], &[0xC0, 0x46, 0x08, 0xE0]);
+    }
+
+    #[test]
+    fn a_kanto_dex_pattern_found_twice_is_left_alone() {
+        let mut rom = [0x97, 0x28, 0x14, 0xDD, 0x97, 0x28, 0x14, 0xDD].to_vec();
+        let before = rom.clone();
+        assert_eq!(patch_frlg_kanto_dex_evolutions(&mut rom), 0);
+        assert_eq!(rom, before);
+    }
 
     // the routine as it appears in Emerald (U) at 0x45C70
     const EMERALD_ROUTINE: [u8; 24] = [

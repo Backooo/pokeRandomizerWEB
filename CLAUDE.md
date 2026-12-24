@@ -182,6 +182,11 @@ starters or statics are on; Rare Candies) → return the ROM.
   `+0` and `+0x16` makes both compare against species 0 (UPR-FVX does the same). Emerald (U):
   `0x45C70`. Ruby/Sapphire have no such check. Found by signature, so no per-ROM offsets;
   FRLG is unverified (no ROM).
+- **FRLG Kanto Dex evolution check:** without the National Dex, FRLG won't evolve into
+  species above 151. The checks are `97 28 14 DD` (level-up: `cmp r0,#0x97; ble`) and
+  `97 28 08 D9` (stones: `bls`); `patch_frlg_kanto_dex_evolutions` turns each into
+  `C0 46 xx E0` (`nop; b` with the same offset), only if the pattern occurs exactly once
+  (UPR-FVX's constants and rule). Unverified, no FRLG ROM here.
 - **Base stats (all Gen 3):** the ini has `PokemonStats` only for Ruby/Sapphire, so
   `find_base_stats_table` searches for Bulbasaur's entry (`2D 31 31 2D 41 41 0C 03 2D 40`:
   stats 45/49/49/45/65/65, Grass/Poison, catch rate 45, EXP 64); the table starts one 28-byte
@@ -262,10 +267,13 @@ Not verified:
 A feature is only done when it works on every supported version, or the gap is listed here.
 
 1. **Close the Gen 3 gaps:**
-   - FRLG: Prof. Oak's starter text still names the original starters (needs a Gen 3 text
-     encoder; `StarterText[]` in the ini says where).
-   - FRLG: Pokémon outside the Kanto Dex need the National Dex for some evolutions (UPR offers
-     a National Dex tweak, `NationalDexTweakPossible`).
+   - FRLG: Prof. Oak's starter text still names the original starters. Deliberately not built
+     without a FRLG ROM to test on: it means following `StarterText[]=[id, map bank, map
+     number, person (1-based), [pointer path], template]` through the map's object events
+     (script pointer at `people + (person-1)*24 + 16`, then read a pointer at each path step
+     but the last; the text pointer sits at the last step), encoding the text (36 characters
+     per line) and repointing into free space when it gets longer. A mistake there breaks
+     the very first scene, while the wrong name is only cosmetic.
 2. **Nuzlocke features**, easiest first:
    - stretch: skip the intro and pre-fill name/gender. The start save already covers every run
      after the first; a real patch changes control flow (Birch's speech is C code, the starter

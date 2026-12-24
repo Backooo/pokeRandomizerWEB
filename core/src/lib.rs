@@ -13,7 +13,7 @@ use zip::ZipWriter;
 
 use crate::gen3::{
     item_generator::give_rare_candies,
-    obedience::patch_mew_deoxys_obedience,
+    obedience::{patch_frlg_kanto_dex_evolutions, patch_mew_deoxys_obedience},
     read_legendary_ids, read_valid_species,
     save::Save,
     species_pool::{SpeciesPool, find_base_stats_table, read_base_stat_totals},
@@ -236,9 +236,13 @@ fn randomize(mut rom: Vec<u8>, seed: u64, options: &Options, rom_info: &RomInfo,
             randomize_mossdeep_steven(&mut rom, offset as usize, pool, &mut rng);
         }
     }
-    // only these hand the player Pokémon, and a randomized Mew or Deoxys would disobey
+    // only these hand the player Pokémon: a randomized Mew or Deoxys would disobey, and FRLG
+    // wouldn't let a non-Kanto species evolve before the National Dex
     if options.randomize_wild_pokemon || options.randomize_starter || options.randomize_static_encounters {
         patch_mew_deoxys_obedience(&mut rom);
+        if rom_info.is_frlg {
+            patch_frlg_kanto_dex_evolutions(&mut rom);
+        }
     }
     if options.rare_candies_in_pc {
         give_rare_candies(&mut rom, rom_info.pc_potion_offset as usize);

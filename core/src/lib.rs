@@ -5,6 +5,7 @@ use wasm_bindgen::prelude::*;
 mod bps;
 mod gen3;
 mod ini;
+mod nds;
 mod rom_registry;
 mod zip;
 

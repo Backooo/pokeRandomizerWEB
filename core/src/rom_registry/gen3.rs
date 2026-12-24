@@ -1,5 +1,5 @@
 use crate::gen3::static_encounters::StaticEncounter;
-use crate::ini::{parse_field, parse_hex_u32, split_section};
+use crate::ini::{parse_field, parse_hex_u32, resolve_copy_from, split_section};
 
 use std::sync::OnceLock;
 
@@ -172,43 +172,19 @@ fn parse_rom_info(section_name: &str, section_content: &str) -> RomInfo {
 fn known_roms() -> &'static Vec<RomInfo> {
     static ROMS: OnceLock<Vec<RomInfo>> = OnceLock::new();
     ROMS.get_or_init(|| {
-        let sections = split_section(RAW_INI);
+        const GAMES: [&str; 5] = ["Ruby (", "Sapphire (", "Emerald (", "Fire Red (", "Leaf Green ("];
+        let sections = split_section(RAW_INI, |header| GAMES.iter().any(|game| header.starts_with(game)));
         sections
             .iter()
             // sections that only inherit CRC32 via CopyFrom (e.g. "Emerald (T-Eng)") can't be
             // told apart from the ROM they copy from, so they're not identifiable by hash
             .filter(|(_, content)| parse_field(content, "CRC32").is_some())
             .map(|(name, content)| {
-                let resolved = resolve_section_content(&sections, content);
+                let resolved = resolve_copy_from(&sections, content);
                 parse_rom_info(name, &resolved)
             })
             .collect()
     })
-}
-
-/// Resolves a section's `CopyFrom` chain, filling in any keys missing from `content`
-/// with the (recursively resolved) values of the section it copies from. (WIP)
-fn resolve_section_content(sections: &[(&str, &str)], content: &str) -> String {
-    if let Some(parent_name) = parse_field(content, "CopyFrom") {
-        let parent_content = sections
-            .iter()
-            .find(|(s, _)| *s == parent_name)
-            .map(|(_, s)| s)
-            .expect("CopyFrom points to a section, that does not exist");
-        let resolved_parent = resolve_section_content(sections, *parent_content);
-        let mut result = content.to_string();
-        for line in resolved_parent.lines() {
-            if let Some((key, _)) = line.split_once('=') {
-                if parse_field(content, key).is_none() {
-                    result.push('\n');
-                    result.push_str(line);
-                }
-            }
-        }
-        result
-    } else {
-        content.to_string()
-    }
 }
 
 /// Finds the `RomInfo` for a ROM by its CRC32 hash, if it's a known Gen3 ROM.

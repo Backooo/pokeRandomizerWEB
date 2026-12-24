@@ -1,14 +1,7 @@
-use crc32fast::hash;
-use rand::SeedableRng;
-use rand::Rng;
 use rand::rngs::StdRng;
-use wasm_bindgen::prelude::wasm_bindgen;
-use wasm_bindgen::JsValue;
 use crate::gen3::HasSpecies;
 use crate::gen3::constants::START_ADDRESS;
 use crate::gen3::set_random;
-use crate::rom_registry::*;
-use crate::gen3::starters::randomize_starters;
 
 impl HasSpecies for WildPokemon {
     fn set_species(&mut self, species: u16) {
@@ -18,6 +11,7 @@ impl HasSpecies for WildPokemon {
 
 pub struct WildPokemonHeader {
     pub map_group: u8,
+    #[allow(dead_code)] // map_group + map_num identify the route, needed for the spoiler log
     pub map_num: u8,
     pub land_mons_offset: Option<u32>,
     pub water_mons_offset: Option<u32>,
@@ -26,7 +20,6 @@ pub struct WildPokemonHeader {
 }
 
 pub struct WildPokemonInfo {
-    pub encounter_rate: u8,
     pub wild_pokemon_offset: u32,
 }
 
@@ -68,10 +61,9 @@ pub fn read_header(rom: &[u8], offset: usize) -> WildPokemonHeader {
 }
 
 pub fn read_info(rom: &[u8], offset: usize) -> WildPokemonInfo {
-    let encounter_rate = rom[offset];
     let wild_pokemon_offset = u32::from_le_bytes(rom[offset+4..offset+8].try_into().unwrap()) - START_ADDRESS;
 
-    WildPokemonInfo { encounter_rate, wild_pokemon_offset }
+    WildPokemonInfo { wild_pokemon_offset }
 
 }
 
@@ -97,7 +89,11 @@ pub fn read_all_headers(rom: &[u8], start_offset: usize) -> Vec<WildPokemonHeade
 
     loop {
         let header = read_header(rom, start_offset + index * 20);
-        let header_info = if header.map_group == 0xFF {break;} else { headers.push(header); index += 1;};
+        if header.map_group == 0xFF {
+            break;
+        }
+        headers.push(header);
+        index += 1;
     }
     headers
 }
@@ -173,6 +169,7 @@ pub fn write_encounters(rom: &mut Vec<u8>, encounters: &RandomizedEncounters) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rand::SeedableRng;
 
     #[test]
     #[ignore = "requires a local Emerald (U) ROM file that is not checked into the repo"]
@@ -214,7 +211,7 @@ mod tests {
     fn test_random_encounters() {
         let rom = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../roms/Pokemon - Emerald Version (USA, Europe).gba")).unwrap();
         let header: WildPokemonHeader = read_header(&rom, 0x552D48);
-        let valid_species = crate::gen3::read_valid_species(&rom, 0x31DC82, 411);
+        let valid_species = crate::gen3::read_valid_species(&rom, 0x31DC82, 411, false);
 
         let mut rng_a1 = StdRng::seed_from_u64(1);
         let result_a1 = randomize_encounters(&rom, &header, &valid_species, &mut rng_a1);
@@ -232,7 +229,7 @@ mod tests {
     fn test_full_rom_randomization() {
         let original = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../roms/Pokemon - Emerald Version (USA, Europe).gba")).unwrap();
         let mut randomized = original.clone();
-        let valid_species = crate::gen3::read_valid_species(&original, 0x31DC82, 411);
+        let valid_species = crate::gen3::read_valid_species(&original, 0x31DC82, 411, false);
         let mut rng = StdRng::seed_from_u64(1);
 
         randomize_all_encounters(&mut randomized, 0x552D48, &valid_species, &mut rng);

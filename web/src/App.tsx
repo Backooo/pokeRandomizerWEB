@@ -19,7 +19,9 @@ function App() {
   const hasFile = state.phase !== "idle";
   const isDone = state.phase === "done";
   const isBusy = state.phase === "reading" || state.phase === "randomizing";
-  const nothingSelected = !Object.values(state.options).some(Boolean);
+  // rules like banLegendaries don't randomize anything on their own
+  const { banLegendaries: _rule, ...categories } = state.options;
+  const nothingSelected = !Object.values(categories).some(Boolean);
 
   return (
     <div className="page">

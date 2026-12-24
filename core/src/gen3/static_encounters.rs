@@ -1,6 +1,7 @@
 use rand::{Rng, rngs::StdRng};
 
 pub struct StaticEncounter {
+    #[allow(dead_code)] // shown in the spoiler log later
     pub name: String,
     pub species_offsets: Vec<usize>,
 }

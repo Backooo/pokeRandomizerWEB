@@ -9,8 +9,11 @@ mod rom_registry;
 use rom_registry::lookup_rom;
 
 use crate::gen3::{
-    read_valid_species, starters::randomize_starters,
-    static_encounters::randomize_static_encounters, trainer_battles::randomize_all_trainer_battles,
+    item_generator::give_rare_candies,
+    read_valid_species,
+    starters::{randomize_frlg_starters, randomize_starters},
+    static_encounters::randomize_static_encounters,
+    trainer_battles::{randomize_all_trainer_battles, randomize_mossdeep_steven},
     wild_encounters::randomize_all_encounters,
 };
 
@@ -20,6 +23,8 @@ pub struct Options {
     pub randomize_starter: bool,
     pub randomize_static_encounters: bool,
     pub randomize_trainer_battles: bool,
+    pub ban_legendaries: bool,
+    pub rare_candies_in_pc: bool,
 }
 
 #[wasm_bindgen]
@@ -31,6 +36,8 @@ impl Options {
             randomize_starter: true,
             randomize_static_encounters: true,
             randomize_trainer_battles: true,
+            ban_legendaries: false,
+            rare_candies_in_pc: false,
         }
     }
 }
@@ -65,6 +72,7 @@ pub fn randomize_rom(mut rom: Vec<u8>, seed: u64, options: Options) -> Result<Ve
         &rom,
         rom_info.pokedex_order_offset.try_into().unwrap(),
         rom_info.pokemon_count.try_into().unwrap(),
+        options.ban_legendaries
     );
     if options.randomize_wild_pokemon {
         randomize_all_encounters(
@@ -75,7 +83,8 @@ pub fn randomize_rom(mut rom: Vec<u8>, seed: u64, options: Options) -> Result<Ve
         );
     }
     if options.randomize_starter {
-        randomize_starters(
+        let randomize = if rom_info.is_frlg { randomize_frlg_starters } else { randomize_starters };
+        randomize(
             &mut rom,
             rom_info.starter_pokemon_offset.try_into().unwrap(),
             &valid_species,
@@ -99,6 +108,12 @@ pub fn randomize_rom(mut rom: Vec<u8>, seed: u64, options: Options) -> Result<Ve
             &valid_species,
             &mut rng,
         );
+        if let Some(offset) = rom_info.mossdeep_steven_offset {
+            randomize_mossdeep_steven(&mut rom, offset as usize, &valid_species, &mut rng);
+        }
+    }
+    if options.rare_candies_in_pc {
+        give_rare_candies(&mut rom, rom_info.pc_potion_offset as usize);
     }
     Ok(rom)
 }
@@ -147,6 +162,10 @@ mod tests {
             &forced,
             &mut rng,
         );
+        let steven_offset = info.mossdeep_steven_offset.expect("Emerald has Steven's Mossdeep team") as usize;
+        randomize_mossdeep_steven(&mut rom, steven_offset, &forced, &mut rng);
+        let pc_offset = info.pc_potion_offset as usize;
+        give_rare_candies(&mut rom, pc_offset);
 
         // wild: (slot count per type) land 12, water 5, rock smash 5, fishing 10
         let mut wild_slots = 0;
@@ -215,6 +234,14 @@ mod tests {
             }
         }
         assert!(trainer_mons > 0);
+
+        for i in 0..3 {
+            assert_eq!(species_at(&rom, steven_offset + i * 20), FORCED, "Mossdeep Steven {}", i);
+        }
+
+        // species_at just reads a u16, so it works for the PC item slot too
+        assert_eq!(species_at(&rom, pc_offset), 68, "PC item must be a Rare Candy");
+        assert_eq!(species_at(&rom, pc_offset + 2), 999, "PC item quantity");
 
         std::fs::write(format!("{ROM_DIR}forced-{FORCED}.gba"), &rom).unwrap();
     }

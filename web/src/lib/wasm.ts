@@ -29,6 +29,8 @@ export interface RandomizeOptions {
   starters: boolean;
   staticEncounters: boolean;
   trainers: boolean;
+  banLegendaries: boolean;
+  rareCandies: boolean;
 }
 
 export async function randomizeRom(
@@ -43,5 +45,7 @@ export async function randomizeRom(
   wasmOptions.randomize_starter = options.starters;
   wasmOptions.randomize_static_encounters = options.staticEncounters;
   wasmOptions.randomize_trainer_battles = options.trainers;
+  wasmOptions.ban_legendaries = options.banLegendaries;
+  wasmOptions.rare_candies_in_pc = options.rareCandies;
   return randomize_rom(bytes, seed, wasmOptions);
 }

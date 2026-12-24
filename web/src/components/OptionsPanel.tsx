@@ -7,11 +7,28 @@ interface OptionsPanelProps {
   disabled?: boolean;
 }
 
-const CATEGORIES: { key: keyof RandomizeOptions; title: string; description: string }[] = [
+interface Choice {
+  key: keyof RandomizeOptions;
+  title: string;
+  description: string;
+}
+
+// what gets randomized
+const CATEGORIES: Choice[] = [
   { key: "wildPokemon", title: "Wild Pokémon", description: "Grass, surfing, fishing & Rock Smash" },
   { key: "starters", title: "Starters", description: "The three Pokémon you choose from" },
   { key: "staticEncounters", title: "Static encounters", description: "Legendaries, gifts & overworld Pokémon" },
   { key: "trainers", title: "Trainer teams", description: "Every trainer's party, levels unchanged" },
+];
+
+// how it gets randomized — applies to every category above
+const RULES: Choice[] = [
+  { key: "banLegendaries", title: "No legendaries", description: "Keeps all 21 legendaries & mythicals out" },
+];
+
+// changes to the game itself, nothing random
+const EXTRAS: Choice[] = [
+  { key: "rareCandies", title: "999 Rare Candies", description: "Your starting PC holds them instead of a Potion" },
 ];
 
 export function OptionsPanel({ value, onChange, disabled }: OptionsPanelProps) {
@@ -23,34 +40,57 @@ export function OptionsPanel({ value, onChange, disabled }: OptionsPanelProps) {
     onChange(next);
   };
 
+  const tiles = (choices: Choice[]) => (
+    <div className="options__grid">
+      {choices.map(({ key, title, description }) => (
+        <label key={key} className="options__tile">
+          <input
+            type="checkbox"
+            className="options__input"
+            checked={value[key]}
+            disabled={disabled}
+            onChange={(event) => onChange({ ...value, [key]: event.target.checked })}
+          />
+          <span className="options__check" aria-hidden="true" />
+          <span className="options__text">
+            <span className="options__title">{title}</span>
+            <span className="options__description">{description}</span>
+          </span>
+        </label>
+      ))}
+    </div>
+  );
+
   return (
-    <div className={`options${disabled ? " options--disabled" : ""}`} role="group" aria-labelledby="options-label">
-      <div className="options__header">
-        <span id="options-label" className="options__label">
-          Randomize
-        </span>
-        <button type="button" className="options__all" onClick={() => setAll(!allOn)} disabled={disabled}>
-          {allOn ? "Clear all" : "Select all"}
-        </button>
+    <div className={`options${disabled ? " options--disabled" : ""}`}>
+      <div className="options__group" role="group" aria-labelledby="options-label">
+        <div className="options__header">
+          <span id="options-label" className="options__label">
+            Randomize
+          </span>
+          <button type="button" className="options__all" onClick={() => setAll(!allOn)} disabled={disabled}>
+            {allOn ? "Clear all" : "Select all"}
+          </button>
+        </div>
+        {tiles(CATEGORIES)}
       </div>
 
-      <div className="options__grid">
-        {CATEGORIES.map(({ key, title, description }) => (
-          <label key={key} className="options__tile">
-            <input
-              type="checkbox"
-              className="options__input"
-              checked={value[key]}
-              disabled={disabled}
-              onChange={(event) => onChange({ ...value, [key]: event.target.checked })}
-            />
-            <span className="options__check" aria-hidden="true" />
-            <span className="options__text">
-              <span className="options__title">{title}</span>
-              <span className="options__description">{description}</span>
-            </span>
-          </label>
-        ))}
+      <div className="options__group" role="group" aria-labelledby="rules-label">
+        <div className="options__header">
+          <span id="rules-label" className="options__label">
+            Rules
+          </span>
+        </div>
+        {tiles(RULES)}
+      </div>
+
+      <div className="options__group" role="group" aria-labelledby="extras-label">
+        <div className="options__header">
+          <span id="extras-label" className="options__label">
+            Extras
+          </span>
+        </div>
+        {tiles(EXTRAS)}
       </div>
     </div>
   );

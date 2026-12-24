@@ -1,8 +1,14 @@
 .options {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 16px;
   animation: rise-in 220ms ease 20ms both;
+}
+
+.options__group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
 }
 
 .options__header {

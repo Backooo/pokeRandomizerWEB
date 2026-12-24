@@ -29,12 +29,14 @@ type Action =
 
 const MAX_SEED_DIGITS = 19; // safely inside u64::MAX (20 digits) for any 19-digit value
 
-// mirrors Options::new() on the Rust side: everything on
+// mirrors Options::new() on the Rust side
 export const ALL_OPTIONS: RandomizeOptions = {
   wildPokemon: true,
   starters: true,
   staticEncounters: true,
   trainers: true,
+  banLegendaries: false,
+  rareCandies: false,
 };
 
 function randomSeed(): string {

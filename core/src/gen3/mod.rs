@@ -1,10 +1,13 @@
 use rand::{Rng, rngs::StdRng};
 
+use crate::gen3::constants::GEN3_LEGENDARIES;
+
 pub mod starters;
 pub mod static_encounters;
 pub mod trainer_battles;
 pub mod wild_encounters;
 pub mod constants;
+pub mod item_generator;
 
 pub trait HasSpecies {
     fn set_species(&mut self, species: u16);
@@ -17,13 +20,12 @@ pub fn set_random<T: HasSpecies>(slots: &mut Vec<T>, valid_species: &[u16], rng:
     }
 }
 
-
-pub fn read_valid_species(rom: &[u8], pokedex_order_offset: usize, pokemon_count: usize) -> Vec<u16> {
+pub fn read_valid_species(rom: &[u8], pokedex_order_offset: usize, pokemon_count: usize, ban_legendaries: bool) -> Vec<u16> {
     let mut result = Vec::new();
         for i in 1..=pokemon_count{
             let byte_pos = pokedex_order_offset + (i-1)*2;
             let dex_entry = u16::from_le_bytes(rom[byte_pos..byte_pos+2].try_into().unwrap());
-            if (1..=386).contains(&dex_entry)  {
+            if (1..=386).contains(&dex_entry) && (!ban_legendaries || !GEN3_LEGENDARIES.contains(&dex_entry))  {
                 result.push(i as u16);
             }
         }
@@ -44,7 +46,7 @@ mod tests {
         buf[6..8].copy_from_slice(&0u16.to_le_bytes());
         buf[8..10].copy_from_slice(&30u16.to_le_bytes());
 
-        let valid = read_valid_species(&buf, 0, 5);
+        let valid = read_valid_species(&buf, 0, 5, false);
 
         assert_eq!(valid, vec![1, 3, 5], "must keep the internal IDs, not the dex numbers, and skip zero entries");
     }
@@ -52,7 +54,7 @@ mod tests {
     #[test]
     fn read_valid_species_returns_empty_when_every_entry_is_zero() {
         let buf = vec![0u8; 6]; // 3 entries, all zero
-        let valid = read_valid_species(&buf, 0, 3);
+        let valid = read_valid_species(&buf, 0, 3, false);
         assert!(valid.is_empty());
     }
 
@@ -63,7 +65,7 @@ mod tests {
             buf[i * 2..i * 2 + 2].copy_from_slice(&((i as u16) + 1).to_le_bytes());
         }
 
-        let valid = read_valid_species(&buf, 0, 4);
+        let valid = read_valid_species(&buf, 0, 4, false);
 
         assert_eq!(valid, vec![1, 2, 3, 4]);
     }
@@ -74,7 +76,7 @@ mod tests {
         buf[10..12].copy_from_slice(&5u16.to_le_bytes());
         buf[12..14].copy_from_slice(&0u16.to_le_bytes());
 
-        let valid = read_valid_species(&buf, 10, 2);
+        let valid = read_valid_species(&buf, 10, 2, false);
 
         assert_eq!(valid, vec![1], "must read from pokedex_order_offset, not from 0");
     }
@@ -87,7 +89,7 @@ mod tests {
         buf[2..4].copy_from_slice(&2u16.to_le_bytes());
         buf[4..6].copy_from_slice(&3u16.to_le_bytes());
 
-        let valid = read_valid_species(&buf, 0, 2);
+        let valid = read_valid_species(&buf, 0, 2, false);
 
         assert_eq!(valid, vec![1, 2], "must not read past pokemon_count entries");
     }
@@ -97,7 +99,7 @@ mod tests {
     fn real_emerald_valid_species_excludes_the_placeholder_gap() {
         let rom = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../roms/Pokemon - Emerald Version (USA, Europe).gba")).unwrap();
         // Emerald (U): PokedexOrder=0x31DC82, PokemonCount=411
-        let valid = read_valid_species(&rom, 0x31DC82, 411);
+        let valid = read_valid_species(&rom, 0x31DC82, 411, false);
 
         // internal IDs 252..=276 are empty placeholders between Celebi and Treecko — these showed up as "?" in-game
         for id in 252..=276u16 {
@@ -107,5 +109,28 @@ mod tests {
         assert!(valid.contains(&277), "Treecko (first Gen3 species) must be valid");
         assert!(valid.contains(&411), "the last internal ID must be valid");
         assert_eq!(valid.len(), 386, "Gen3 has exactly 386 species");
+    }
+
+    #[test]
+    fn read_valid_species_bans_legendaries_only_when_asked() {
+        // internal IDs 1..=3, dex entries: Bulbasaur (1), Mewtwo (150), Rayquaza (384)
+        let mut buf = vec![0u8; 6];
+        buf[0..2].copy_from_slice(&1u16.to_le_bytes());
+        buf[2..4].copy_from_slice(&150u16.to_le_bytes());
+        buf[4..6].copy_from_slice(&384u16.to_le_bytes());
+
+        assert_eq!(read_valid_species(&buf, 0, 3, false), vec![1, 2, 3], "without the ban, legendaries stay in");
+        assert_eq!(read_valid_species(&buf, 0, 3, true), vec![1], "with the ban, only the non-legendary remains");
+    }
+
+    #[test]
+    #[ignore = "requires a local Emerald (U) ROM file that is not checked into the repo"]
+    fn real_emerald_valid_species_without_legendaries() {
+        let rom = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../roms/Pokemon - Emerald Version (USA, Europe).gba")).unwrap();
+        let valid = read_valid_species(&rom, 0x31DC82, 411, true);
+
+        assert_eq!(valid.len(), 365, "386 species minus 21 legendaries");
+        assert!(!valid.contains(&150), "Mewtwo (internal ID 150) must be banned");
+        assert!(valid.contains(&277), "Treecko must still be valid");
     }
 }

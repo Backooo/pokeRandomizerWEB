@@ -18,6 +18,21 @@ pub fn randomize_starters(rom: &mut Vec<u8>, offset: usize, valid_species: &[u16
     rom[offset+5] = bytes3[1];
     }
 
+/// Start of each Poké Ball script's species, relative to `StarterPokemon` (UPR-FVX `Gen3Constants`).
+const FRLG_STARTER_OFFSETS: [usize; 3] = [0, 515, 461];
+/// 5 bytes after its own species, each script names the rival's pick: the next starter.
+const FRLG_RIVAL_PICK_OFFSET: usize = 5;
+
+pub fn randomize_frlg_starters(rom: &mut Vec<u8>, offset: usize, valid_species: &[u16], rng: &mut StdRng) {
+    let starters: Vec<u16> = (0..3).map(|_| valid_species[rng.gen_range(0..valid_species.len())]).collect();
+    for (i, ball_offset) in FRLG_STARTER_OFFSETS.iter().enumerate() {
+        let pos = offset + ball_offset;
+        rom[pos..pos + 2].copy_from_slice(&starters[i].to_le_bytes());
+        let rival_pos = pos + FRLG_RIVAL_PICK_OFFSET;
+        rom[rival_pos..rival_pos + 2].copy_from_slice(&starters[(i + 1) % 3].to_le_bytes());
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -84,5 +99,25 @@ mod tests {
 
         assert!(rom[..10].iter().all(|&b| b == 0xAA), "bytes before the starter offset were touched");
         assert!(rom[16..].iter().all(|&b| b == 0xAA), "bytes after the 6-byte starter window were touched");
+    }
+
+    #[test]
+    fn frlg_writes_each_starter_to_its_ball_and_as_the_previous_balls_rival_pick() {
+        let mut rom = vec![0xAAu8; 600];
+        randomize_frlg_starters(&mut rom, 10, &all_species(), &mut StdRng::seed_from_u64(3));
+
+        let first = species_at(&rom, 10);
+        let second = species_at(&rom, 10 + 515);
+        let third = species_at(&rom, 10 + 461);
+        assert_eq!(species_at(&rom, 10 + 5), second, "ball 1 names starter 2 as the rival's pick");
+        assert_eq!(species_at(&rom, 10 + 515 + 5), third, "ball 2 names starter 3 as the rival's pick");
+        assert_eq!(species_at(&rom, 10 + 461 + 5), first, "ball 3 names starter 1 as the rival's pick");
+
+        let written = [0, 5, 461, 466, 515, 520].map(|o| 10 + o);
+        for (i, &b) in rom.iter().enumerate() {
+            if !written.iter().any(|&w| i == w || i == w + 1) {
+                assert_eq!(b, 0xAA, "byte {} outside the six species fields was touched", i);
+            }
+        }
     }
 }

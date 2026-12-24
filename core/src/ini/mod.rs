@@ -1,8 +1,8 @@
-/// Splits a Gen3 INI file into `(header, body)` pairs for its Ruby/Sapphire/Emerald sections.
+/// Splits a Gen3 INI file into `(header, body)` pairs for its Ruby/Sapphire/Emerald/FireRed/LeafGreen sections.
 pub fn split_section(raw: &str) -> Vec<(&str, &str)> {
     let mut sections = Vec::new();
     let mut current: Option<(&str, usize)> = None;
-    const WANTED_PREFIXES: [&str; 3] = ["Ruby (", "Sapphire (", "Emerald ("];
+    const WANTED_PREFIXES: [&str; 5] = ["Ruby (", "Sapphire (", "Emerald (", "Fire Red (", "Leaf Green ("];
 
     for line in raw.lines() {
         let offset = line.as_ptr() as usize - raw.as_ptr() as usize;

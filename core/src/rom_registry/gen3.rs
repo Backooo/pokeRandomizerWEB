@@ -7,6 +7,8 @@ use std::sync::OnceLock;
 pub struct RomInfo {
     pub crc32: u32,
     pub name: String,
+    /// FireRed/LeafGreen store their starters differently from Ruby/Sapphire/Emerald.
+    pub is_frlg: bool,
     pub wild_pokemon_table_offset: u32,
     pub starter_pokemon_offset: u32,
     pub static_encounters: Vec<StaticEncounter>,
@@ -16,6 +18,7 @@ pub struct RomInfo {
     pub mossdeep_steven_offset: Option<u32>,
     pub pokedex_order_offset: u32,
     pub pokemon_count: u32,
+    pub pc_potion_offset: u32,
 }
 
 const RAW_INI: &str = include_str!("../../../romentries/gen3_offsets.ini");
@@ -78,6 +81,23 @@ fn friendly_name(code: &str) -> &'static str {
         "Emerald (J)" => "Pokemon - Emerald Version (Japan)",
         "Emerald (T-Eng)" => "Pokemon - Emerald Version (Japan, English Fan Translation)",
 
+        "Fire Red (U) 1.0" => "Pokemon - FireRed Version (USA)",
+        "Fire Red (U) 1.1" => "Pokemon - FireRed Version (USA, Europe) (Rev 1)",
+        "Fire Red (F)" => "Pokemon - FireRed Version (France)",
+        "Fire Red (G)" => "Pokemon - FireRed Version (Germany)",
+        "Fire Red (S)" => "Pokemon - FireRed Version (Spain)",
+        "Fire Red (I)" => "Pokemon - FireRed Version (Italy)",
+        "Fire Red (J)" => "Pokemon - FireRed Version (Japan)",
+        "Fire Red (J) 1.1" => "Pokemon - FireRed Version (Japan) (Rev 1)",
+
+        "Leaf Green (U) 1.0" => "Pokemon - LeafGreen Version (USA)",
+        "Leaf Green (U) 1.1" => "Pokemon - LeafGreen Version (USA, Europe) (Rev 1)",
+        "Leaf Green (F)" => "Pokemon - LeafGreen Version (France)",
+        "Leaf Green (G)" => "Pokemon - LeafGreen Version (Germany)",
+        "Leaf Green (S)" => "Pokemon - LeafGreen Version (Spain)",
+        "Leaf Green (I)" => "Pokemon - LeafGreen Version (Italy)",
+        "Leaf Green (J)" => "Pokemon - LeafGreen Version (Japan)",
+
         _ => "Unknown",
     }
 }
@@ -85,6 +105,7 @@ fn friendly_name(code: &str) -> &'static str {
 fn parse_rom_info(section_name: &str, section_content: &str) -> RomInfo {
     let crc32 = parse_hex_u32(parse_field(section_content, "CRC32").unwrap());
     let name = friendly_name(section_name).to_string();
+    let is_frlg = parse_field(section_content, "Type") == Some("FRLG");
     let wild_pokemon_table_offset =
         parse_hex_u32(parse_field(section_content, "WildPokemon").unwrap());
     let starter_pokemon_offset =
@@ -103,6 +124,8 @@ fn parse_rom_info(section_name: &str, section_content: &str) -> RomInfo {
         .parse()
         .unwrap();
 
+    let pc_potion_offset = parse_hex_u32(parse_field(section_content, "PCPotionOffset").unwrap());
+
     let static_encounters = section_content
         .lines()
         .filter(|l| l.starts_with("StaticPokemon{}="))
@@ -112,6 +135,7 @@ fn parse_rom_info(section_name: &str, section_content: &str) -> RomInfo {
     RomInfo {
         crc32,
         name,
+        is_frlg,
         wild_pokemon_table_offset,
         starter_pokemon_offset,
         static_encounters,
@@ -121,6 +145,7 @@ fn parse_rom_info(section_name: &str, section_content: &str) -> RomInfo {
         mossdeep_steven_offset,
         pokedex_order_offset,
         pokemon_count,
+        pc_potion_offset,
     }
 }
 
@@ -243,6 +268,20 @@ mod tests {
                 info.name
             );
         }
+    }
+
+    #[test]
+    fn every_official_rse_and_frlg_release_is_known() {
+        let roms = known_roms();
+        // 12 Ruby + 12 Sapphire + 6 Emerald + 15 FireRed/LeafGreen sections with their own CRC32
+        assert_eq!(roms.len(), 45);
+        assert_eq!(roms.iter().filter(|info| info.is_frlg).count(), 15);
+        assert!(roms.iter().all(|info| info.name != "Unknown"), "every section needs a friendly_name");
+
+        let fire_red = lookup_rom(0xDD88761C).expect("Fire Red (U) 1.0");
+        assert!(fire_red.is_frlg);
+        assert_eq!(fire_red.starter_pokemon_offset, 0x169BB5);
+        assert!(!lookup_rom(0x1F1C08FB).expect("Emerald (U)").is_frlg);
     }
 
     #[test]

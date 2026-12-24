@@ -1,4 +1,4 @@
-use rand::rngs::StdRng;
+use rand::{Rng, rngs::StdRng};
 use crate::gen3::HasSpecies;
 use crate::gen3::set_random;
 use crate::gen3::constants::START_ADDRESS;
@@ -11,6 +11,7 @@ pub struct TrainerHeader {
 }
 
 pub struct TrainerPokemon {
+    #[allow(dead_code)] // needed for level caps in the spoiler log
     pub level: u8,
     pub species: u16,
 }
@@ -69,6 +70,16 @@ pub fn randomize_all_trainer_battles(rom: &mut Vec<u8>, table_offset: usize, ent
     for i in 0..trainer_count {
         let offset = table_offset + i * entry_size;
         randomize_trainer_slot(rom, offset, valid_species, rng);
+    }
+}
+
+/// Steven's partner team in the Mossdeep multi battle (Emerald only) lives outside the trainer
+/// table: 3 entries of 20 bytes (`species u16`, IV, level, nature, 6 EVs, 4 moves).
+pub fn randomize_mossdeep_steven(rom: &mut Vec<u8>, offset: usize, valid_species: &[u16], rng: &mut StdRng) {
+    for i in 0..3 {
+        let species = valid_species[rng.gen_range(0..valid_species.len())];
+        let pos = offset + i * 20;
+        rom[pos..pos + 2].copy_from_slice(&species.to_le_bytes());
     }
 }
 
@@ -255,11 +266,25 @@ mod tests {
     }
 
     #[test]
+    fn randomize_mossdeep_steven_only_touches_the_three_species_fields() {
+        let mut rom = vec![0xAAu8; 2 + 3 * 20 + 2];
+        let mut rng = StdRng::seed_from_u64(5);
+
+        randomize_mossdeep_steven(&mut rom, 2, &[7], &mut rng);
+
+        let mut expected = vec![0xAAu8; rom.len()];
+        for i in 0..3 {
+            expected[2 + i * 20..2 + i * 20 + 2].copy_from_slice(&7u16.to_le_bytes());
+        }
+        assert_eq!(rom, expected, "IV, level, nature, EVs and moves must stay untouched");
+    }
+
+    #[test]
     #[ignore = "requires a local Emerald (U) ROM file that is not checked into the repo"]
     fn randomize_all_trainer_battles_against_a_real_rom_preserves_levels() {
         let original = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../roms/Pokemon - Emerald Version (USA, Europe).gba")).unwrap();
         let mut randomized = original.clone();
-        let valid_species = crate::gen3::read_valid_species(&original, 0x31DC82, 411);
+        let valid_species = crate::gen3::read_valid_species(&original, 0x31DC82, 411, false);
         let mut rng = StdRng::seed_from_u64(1);
 
         // Emerald (U): TrainerData=0x310030, TrainerEntrySize=40, TrainerCount=0x357

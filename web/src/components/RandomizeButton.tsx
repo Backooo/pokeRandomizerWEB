@@ -5,9 +5,11 @@ interface RandomizeButtonProps {
   onClick: () => void;
   disabled?: boolean;
   loading?: boolean;
+  /** e.g. "3 / 25" while a batch is being built */
+  progress?: string;
 }
 
-export function RandomizeButton({ onClick, disabled, loading }: RandomizeButtonProps) {
+export function RandomizeButton({ onClick, disabled, loading, progress }: RandomizeButtonProps) {
   return (
     <button
       type="button"
@@ -16,7 +18,7 @@ export function RandomizeButton({ onClick, disabled, loading }: RandomizeButtonP
       disabled={disabled}
     >
       <PokeballIcon className="randomize-btn__ball" aria-hidden="true" />
-      <span>{loading ? "Randomizing…" : "Randomize"}</span>
+      <span>{loading ? `Randomizing${progress ? ` ${progress}` : ""}…` : "Randomize"}</span>
     </button>
   );
 }

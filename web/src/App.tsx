@@ -71,6 +71,7 @@ function App() {
 
                 <DownloadControl
                   count={state.romCount}
+                  maxCount={state.maxRomCount}
                   onCountChange={setRomCount}
                   saveFileName={state.saveFileName}
                   onSaveChange={(file) => void loadSave(file)}
@@ -81,6 +82,7 @@ function App() {
                   onClick={() => void runRandomize()}
                   disabled={!state.romSupported || isBusy || nothingSelected}
                   loading={state.phase === "randomizing"}
+                  progress={state.progress === null ? undefined : `${state.progress} / ${state.romCount}`}
                 />
               </div>
             )}

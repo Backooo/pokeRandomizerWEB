@@ -1,19 +1,31 @@
-import { useRef } from "react";
-import { MAX_ROM_COUNT } from "../hooks/useRandomizerApp";
+import { useRef, useState } from "react";
 import "./DownloadControl.css";
 
 interface DownloadControlProps {
   count: number;
+  maxCount: number;
   onCountChange: (count: number) => void;
   saveFileName: string | null;
   onSaveChange: (file: File | null) => void;
   disabled?: boolean;
 }
 
-const COUNTS = Array.from({ length: MAX_ROM_COUNT }, (_, i) => i + 1);
-
-export function DownloadControl({ count, onCountChange, saveFileName, onSaveChange, disabled }: DownloadControlProps) {
+export function DownloadControl({
+  count,
+  maxCount,
+  onCountChange,
+  saveFileName,
+  onSaveChange,
+  disabled,
+}: DownloadControlProps) {
   const inputRef = useRef<HTMLInputElement>(null);
+  // the field may be empty or out of range while typing; the count only follows valid numbers
+  const [countText, setCountText] = useState(String(count));
+  const [lastCount, setLastCount] = useState(count);
+  if (count !== lastCount) {
+    setLastCount(count);
+    setCountText(String(count));
+  }
 
   return (
     <div className="download">
@@ -22,19 +34,22 @@ export function DownloadControl({ count, onCountChange, saveFileName, onSaveChan
           <label className="download__label" htmlFor="rom-count">
             ROMs
           </label>
-          <select
+          <input
             id="rom-count"
-            className="download__control"
-            value={count}
-            onChange={(event) => onCountChange(Number(event.target.value))}
+            className="download__control download__count"
+            type="number"
+            inputMode="numeric"
+            min={1}
+            max={maxCount}
+            value={countText}
+            onChange={(event) => {
+              setCountText(event.target.value);
+              const n = Number(event.target.value);
+              if (Number.isInteger(n) && n >= 1) onCountChange(Math.min(n, maxCount));
+            }}
+            onBlur={() => setCountText(String(count))}
             disabled={disabled}
-          >
-            {COUNTS.map((n) => (
-              <option key={n} value={n}>
-                {n}
-              </option>
-            ))}
-          </select>
+          />
         </div>
 
         <div className="download__field download__field--grow">
@@ -86,7 +101,8 @@ export function DownloadControl({ count, onCountChange, saveFileName, onSaveChan
       </div>
 
       <p className="download__hint">
-        Each extra ROM uses the next seed. Several ROMs or a start save download as one ZIP.
+        Up to {maxCount} ROMs for this game; each extra ROM uses the next seed. Several ROMs or a start save
+        download as one ZIP.
       </p>
       <p className="download__hint">
         Save right before you pick your starter: every ROM gets its own copy, so Continue puts you back at the

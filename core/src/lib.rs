@@ -21,9 +21,6 @@ use crate::gen3::{
     wild_encounters::randomize_all_encounters,
 };
 
-/// Most ROMs one download may hold; 10 Emerald ROMs already make a 160 MB ZIP.
-const MAX_BATCH_ROMS: u32 = 10;
-
 #[cfg(test)]
 const ROM_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../roms/");
 #[cfg(test)]
@@ -77,34 +74,42 @@ pub fn randomize_rom(rom: Vec<u8>, seed: u64, options: Options) -> Result<Vec<u8
     Ok(randomize(rom, seed, &options, rom_info, &pool))
 }
 
-/// Randomizes `count` ROMs with the seeds `first_seed`, `first_seed + 1`, … into one ZIP, named
-/// `<base_name>-seed<seed>.gba`. With a `save`, every ROM gets a copy named like it, which
-/// emulators load automatically, so a new run can start where that save was made.
+/// A multi-ROM download, built as a ZIP piece by piece: the page appends every piece to a Blob,
+/// so a batch never has to fit into wasm memory at once.
 #[wasm_bindgen]
-pub fn randomize_rom_batch(
+pub struct RomBatch {
     rom: Vec<u8>,
-    first_seed: u64,
-    count: u32,
+    rom_info: &'static RomInfo,
+    pool: SpeciesPool,
     options: Options,
-    base_name: &str,
-    save: Option<Vec<u8>>,
-) -> Result<Vec<u8>, JsValue> {
-    if !(1..=MAX_BATCH_ROMS).contains(&count) {
-        return Err(JsValue::from_str("A download holds 1 to 10 ROMs."));
+    zip: ZipWriter,
+}
+
+#[wasm_bindgen]
+impl RomBatch {
+    #[wasm_bindgen(constructor)]
+    pub fn new(rom: Vec<u8>, options: Options) -> Result<RomBatch, JsValue> {
+        let (rom_info, pool) = prepare(&rom, &options)?;
+        Ok(RomBatch { rom, rom_info, pool, options, zip: ZipWriter::new() })
     }
-    let (rom_info, pool) = prepare(&rom, &options)?;
-    let save_len = save.as_ref().map_or(0, Vec::len);
-    // 1 KB per ROM covers headers and names up to a few hundred bytes
-    let mut zip = ZipWriter::with_capacity(count as usize * (rom.len() + save_len + 1024));
-    for i in 0..count as u64 {
-        let seed = first_seed.wrapping_add(i);
-        let name = format!("{base_name}-seed{seed}");
-        zip.add(&format!("{name}.gba"), &randomize(rom.clone(), seed, &options, rom_info, &pool));
-        if let Some(save) = &save {
-            zip.add(&format!("{name}.sav"), save);
-        }
+
+    /// The next piece: the ROM randomized with `seed`, stored as `name`. It is byte-identical
+    /// to `randomize_rom` with the same seed and options.
+    pub fn add_rom(&mut self, name: &str, seed: u64) -> Result<Vec<u8>, JsValue> {
+        let rom = randomize(self.rom.clone(), seed, &self.options, self.rom_info, &self.pool);
+        self.zip.add(name, &rom).map_err(JsValue::from_str)
     }
-    Ok(zip.finish())
+
+    /// The next piece: any other file, e.g. a copy of the start save named like its ROM, which
+    /// emulators load automatically.
+    pub fn add_file(&mut self, name: &str, data: &[u8]) -> Result<Vec<u8>, JsValue> {
+        self.zip.add(name, data).map_err(JsValue::from_str)
+    }
+
+    /// The last piece; the batch can't be used afterwards.
+    pub fn finish(self) -> Vec<u8> {
+        self.zip.finish()
+    }
 }
 
 /// The work every ROM of one request shares: detection and the species pool.
@@ -196,7 +201,13 @@ mod tests {
     fn a_batch_holds_one_rom_per_seed_plus_a_save_copy_named_like_it() {
         let rom = read_test_rom(EMERALD_U);
         let save = vec![0x5A; 128];
-        let zip = randomize_rom_batch(rom.clone(), 41, 3, Options::new(), "Emerald", Some(save.clone())).unwrap();
+        let mut batch = RomBatch::new(rom.clone(), Options::new()).unwrap();
+        let mut zip = Vec::new();
+        for seed in 41..44 {
+            zip.extend(batch.add_rom(&format!("Emerald-seed{seed}.gba"), seed).unwrap());
+            zip.extend(batch.add_file(&format!("Emerald-seed{seed}.sav"), &save).unwrap());
+        }
+        zip.extend(batch.finish());
 
         let entries = zip::read_stored_zip(&zip);
         let names: Vec<&str> = entries.iter().map(|(name, _)| name.as_str()).collect();

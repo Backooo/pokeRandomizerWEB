@@ -19,7 +19,8 @@ is no server. An open-source release is planned.
   should be ready), cheating in Rare Candies, playing the intro again every time.
 - **"Trouble-free"** means the ROM never breaks and nothing ruins a run except luck. A strong
   Pokémon on Route 1 or a brutal early trainer *is* Nuzlocke luck, so similar strength stays an
-  optional, default-off choice; things like a disobedient Mew or a missing HM user are bugs.
+  optional, default-off choice. Catching nothing that learns Cut or Surf is luck as well.
+  A disobedient Mew, a crash or a soft lock are bugs.
 - **The finished product offers every feature for every supported version** (every game,
   language and revision). Other versions are part of the product, not an optional extra.
 - `randomize.sh` (a TypeScript port of UPR-ZX, Gen 1–4, in-browser) already covers
@@ -48,7 +49,7 @@ is no server. An open-source release is planned.
 core/                           Rust crate (cdylib + rlib): wasm-bindgen, crc32fast, rand
   src/lib.rs                    WASM boundary: Options, randomize_rom, randomize_rom_batch,
                                 rom_info; test ROM helper
-  src/zip.rs                    ZipWriter (stored entries only) for the multi-ROM download
+  src/zip.rs                    ZipWriter (stored entries, handed out piece by piece)
   src/ini/mod.rs                split_section, parse_field, parse_hex_u32
   src/rom_registry/gen3.rs      RomInfo; parses the embedded gen3_offsets.ini once (OnceLock),
                                 resolves CopyFrom, lookup_rom()
@@ -80,11 +81,13 @@ Public WASM API:
 - `randomize_rom(rom: Vec<u8>, seed: u64, options: Options) -> Result<Vec<u8>, JsValue>`.
   JS passes a `Uint8Array`, a **`BigInt`** seed and a fresh `Options` per call
   (`randomize_rom` takes ownership). An unknown ROM throws.
-- `randomize_rom_batch(rom, first_seed, count, options, base_name, save: Option<Vec<u8>>)`
-  → a ZIP with `count` (1–10, `MAX_BATCH_ROMS`) ROMs `<base_name>-seed<seed>.gba` for the seeds
-  `first_seed..first_seed+count`, plus a `<same name>.sav` copy of `save` per ROM if given.
-  Entry `i` is byte-identical to `randomize_rom(rom, first_seed + i, options)` (tested). The
-  frontend uses it whenever more than one ROM or a start save is chosen.
+- `RomBatch::new(rom, options)`, then `add_rom(name, seed)` / `add_file(name, data)` per entry
+  and `finish()`: a ZIP handed out piece by piece. `web/src/lib/wasm.ts` (`randomizeBatch`)
+  appends each piece to a growing Blob, so a batch never has to fit into wasm memory. ROMs are
+  named `<base>-seed<seed>.<ext>` for consecutive seeds, each followed by a `.sav` copy of the
+  start save if given; an `add_rom` entry is byte-identical to `randomize_rom` (tested). The
+  user picks the count freely up to `maxRomCount` (ZIP under 1 GiB, at most 50: 50 for GBA).
+  The frontend uses the batch whenever more than one ROM or a start save is chosen.
 - `Options` fields: `randomize_wild_pokemon`, `randomize_starter`,
   `randomize_static_encounters`, `randomize_trainer_battles`, `ban_legendaries`,
   `similar_strength`, `rare_candies_in_pc`. Defaults in `Options::new()` are mirrored by
@@ -196,8 +199,9 @@ Done:
 - Randomizers: wild encounters, starters, static encounters, trainer teams (including
   Mossdeep Steven); each one can be toggled; optional legendary ban and similar strength.
 - Extras: 999 Rare Candies in the starting PC.
-- Download: up to 10 ROMs with consecutive seeds as one ZIP, optionally with a copy of a
-  start save per ROM (made before the starter choice, so "Continue" starts the next run).
+- Download: as many ROMs as the user picks (up to 50 for GBA) with consecutive seeds as one
+  ZIP, optionally with a copy of a start save per ROM (made before the starter choice, so
+  "Continue" starts the next run).
 - Mew and Deoxys obey in Emerald/FRLG when they can come from randomization.
 - Frontend: upload, ROM detection, options, seed, download.
 - Tests: unit tests on synthetic byte buffers, plus `#[ignore]` tests against Emerald (U),
@@ -215,9 +219,6 @@ Not verified:
 A feature is only done when it works on every supported version, or the gap is listed here.
 
 1. **Close the Gen 3 gaps:**
-   - HM users: under Nuzlocke rules a player may catch nothing that can learn Cut, Surf or
-     Strength. UPR fixes this with full HM compatibility (`PokemonTMHMCompat` in the ini,
-     8 bytes per species, HMs are bits 50–57); not built yet.
    - FRLG: Prof. Oak's starter text still names the original starters (needs a Gen 3 text
      encoder; `StarterText[]` in the ini says where).
    - FRLG: Pokémon outside the Kanto Dex need the National Dex for some evolutions (UPR offers

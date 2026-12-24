@@ -1,4 +1,4 @@
-import init, { Options, randomize_rom, randomize_rom_batch, rom_info } from "../pkg/core";
+import init, { Options, RomBatch, randomize_rom, rom_info } from "../pkg/core";
 
 const UNKNOWN_ROM_NAME = "Unknown ROM";
 
@@ -54,15 +54,41 @@ export async function randomizeRom(
   return randomize_rom(bytes, seed, toWasmOptions(options));
 }
 
-/** A ZIP with `count` ROMs (seeds `firstSeed`, `firstSeed + 1`, …), each with a copy of `save` if given. */
+/**
+ * A ZIP with `count` ROMs named `<baseName>-seed<seed>.<extension>` (seeds `firstSeed`, `firstSeed + 1`,
+ * …), each with a copy of `save` named like it if given. Every piece goes straight into a Blob,
+ * which the browser may keep on disk, so a big batch never sits in memory twice.
+ */
 export async function randomizeBatch(
   bytes: Uint8Array,
   firstSeed: bigint,
   count: number,
   options: RandomizeOptions,
   baseName: string,
+  extension: string,
   save: Uint8Array | null,
-): Promise<Uint8Array> {
+  onProgress: (done: number) => void,
+): Promise<Blob> {
   await ensureInit();
-  return randomize_rom_batch(bytes, firstSeed, count, toWasmOptions(options), baseName, save ?? undefined);
+  const batch = new RomBatch(bytes, toWasmOptions(options));
+  let zip = new Blob([]);
+  try {
+    for (let i = 0; i < count; i++) {
+      const seed = firstSeed + BigInt(i);
+      const name = `${baseName}-seed${seed}`;
+      zip = new Blob([zip, batch.add_rom(`${name}.${extension}`, seed) as BlobPart]);
+      if (save) zip = new Blob([zip, batch.add_file(`${name}.sav`, save) as BlobPart]);
+      onProgress(i + 1);
+      await new Promise((resolve) => setTimeout(resolve, 0)); // let the page show the progress
+    }
+  } catch (err) {
+    batch.free();
+    throw err;
+  }
+  return new Blob([zip, batch.finish() as BlobPart], { type: "application/zip" });
+}
+
+/** Largest batch for a ROM of this size: the ZIP stays under 1 GiB, and never more than 50 ROMs. */
+export function maxRomCount(romBytes: number): number {
+  return Math.max(1, Math.min(50, Math.floor(1024 ** 3 / Math.max(romBytes, 1))));
 }

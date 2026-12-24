@@ -65,7 +65,7 @@ export function UploadZone({ onFile }: UploadZoneProps) {
       <input
         ref={inputRef}
         type="file"
-        accept=".gba"
+        accept=".gba,.nds,.gb,.gbc"
         className="upload__input"
         onChange={handleChange}
         aria-label="Choose a ROM file"

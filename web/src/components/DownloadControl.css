@@ -65,10 +65,9 @@
   opacity: 0.6;
 }
 
-select.download__control {
-  min-width: 76px;
+.download__count {
+  width: 88px;
   font-family: var(--font-mono);
-  cursor: pointer;
 }
 
 .download__file {

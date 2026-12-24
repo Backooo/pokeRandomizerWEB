@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useReducer, useRef } from "react";
-import { detectRom, randomizeBatch, randomizeRom } from "../lib/wasm";
+import { detectRom, maxRomCount, randomizeBatch, randomizeRom } from "../lib/wasm";
 import type { RandomizeOptions } from "../lib/wasm";
 
 export type Phase = "idle" | "reading" | "ready" | "randomizing" | "done" | "error";
@@ -12,7 +12,10 @@ interface State {
   seed: string;
   options: RandomizeOptions;
   romCount: number;
+  maxRomCount: number;
   saveFileName: string | null;
+  /** ROMs finished so far while a batch is being built */
+  progress: number | null;
   downloadUrl: string | null;
   downloadFileName: string | null;
   resultSeeds: string | null;
@@ -21,7 +24,7 @@ interface State {
 
 type Action =
   | { type: "FILE_READ_START"; fileName: string }
-  | { type: "ROM_DETECTED"; romName: string; supported: boolean }
+  | { type: "ROM_DETECTED"; romName: string; supported: boolean; maxRomCount: number }
   | { type: "FILE_FAILED"; message: string }
   | { type: "SEED_CHANGED"; seed: string }
   | { type: "OPTIONS_CHANGED"; options: RandomizeOptions }
@@ -29,15 +32,15 @@ type Action =
   | { type: "SAVE_CHANGED"; fileName: string | null }
   | { type: "SAVE_FAILED"; message: string }
   | { type: "RANDOMIZE_START" }
+  | { type: "RANDOMIZE_PROGRESS"; done: number }
   | { type: "RANDOMIZE_SUCCESS"; downloadUrl: string; downloadFileName: string; seeds: string }
   | { type: "RANDOMIZE_FAILED"; message: string }
   | { type: "RESET" };
 
 const MAX_SEED_DIGITS = 19; // safely inside u64::MAX (20 digits) for any 19-digit value
-const MAX_ROM_BYTES = 32 * 1024 * 1024; // the largest GBA cartridge
+const MAX_ROM_BYTES = 512 * 1024 * 1024; // the largest DS cartridge; GBA ones stop at 32 MB
 // Gen 3 saves are 128 KB; emulators such as mGBA append a few bytes of clock data
-const MAX_SAVE_BYTES = 256 * 1024;
-export const MAX_ROM_COUNT = 10; // mirrors MAX_BATCH_ROMS on the Rust side
+const MAX_SAVE_BYTES = 1024 * 1024;
 
 // mirrors Options::new() on the Rust side
 export const ALL_OPTIONS: RandomizeOptions = {
@@ -63,7 +66,9 @@ function freshState(): State {
     seed: randomSeed(),
     options: ALL_OPTIONS,
     romCount: 1,
+    maxRomCount: 1,
     saveFileName: null,
+    progress: null,
     downloadUrl: null,
     downloadFileName: null,
     resultSeeds: null,
@@ -83,7 +88,14 @@ function reducer(state: State, action: Action): State {
         fileName: action.fileName,
       };
     case "ROM_DETECTED":
-      return { ...state, phase: "ready", romName: action.romName, romSupported: action.supported };
+      return {
+        ...state,
+        phase: "ready",
+        romName: action.romName,
+        romSupported: action.supported,
+        maxRomCount: action.maxRomCount,
+        romCount: Math.min(state.romCount, action.maxRomCount),
+      };
     case "FILE_FAILED":
       return { ...state, phase: "error", errorMessage: action.message };
     case "SEED_CHANGED":
@@ -91,23 +103,26 @@ function reducer(state: State, action: Action): State {
     case "OPTIONS_CHANGED":
       return { ...state, options: action.options };
     case "COUNT_CHANGED":
-      return { ...state, romCount: action.count };
+      return { ...state, romCount: Math.min(Math.max(Math.trunc(action.count), 1), state.maxRomCount) };
     case "SAVE_CHANGED":
       return { ...state, saveFileName: action.fileName, errorMessage: null };
     case "SAVE_FAILED":
       return { ...state, saveFileName: null, errorMessage: action.message };
     case "RANDOMIZE_START":
-      return { ...state, phase: "randomizing", errorMessage: null };
+      return { ...state, phase: "randomizing", progress: null, errorMessage: null };
+    case "RANDOMIZE_PROGRESS":
+      return { ...state, progress: action.done };
     case "RANDOMIZE_SUCCESS":
       return {
         ...state,
         phase: "done",
+        progress: null,
         downloadUrl: action.downloadUrl,
         downloadFileName: action.downloadFileName,
         resultSeeds: action.seeds,
       };
     case "RANDOMIZE_FAILED":
-      return { ...state, phase: "ready", errorMessage: action.message };
+      return { ...state, phase: "ready", progress: null, errorMessage: action.message };
     case "RESET":
       return freshState();
     default:
@@ -126,6 +141,7 @@ export function useRandomizerApp() {
   const romBytesRef = useRef<Uint8Array | null>(null);
   const saveBytesRef = useRef<Uint8Array | null>(null);
   const baseFileNameRef = useRef<string>("rom");
+  const extensionRef = useRef<string>("gba");
   const lastUrlRef = useRef<string | null>(null);
 
   const revokeLastUrl = useCallback(() => {
@@ -143,14 +159,20 @@ export function useRandomizerApp() {
       saveBytesRef.current = null; // a save belongs to one game version
       dispatch({ type: "FILE_READ_START", fileName: file.name });
       baseFileNameRef.current = file.name.replace(/\.[^./]+$/, "") || "rom";
+      extensionRef.current = /\.(gb|gbc|gba|nds)$/i.exec(file.name)?.[1].toLowerCase() ?? "gba";
 
       try {
-        if (file.size > MAX_ROM_BYTES) throw new Error("This file is too big to be a GBA ROM (max 32 MB).");
+        if (file.size > MAX_ROM_BYTES) throw new Error("This file is too big to be a ROM (max 512 MB).");
         const buffer = await file.arrayBuffer();
         const bytes = new Uint8Array(buffer);
         romBytesRef.current = bytes;
         const detection = await detectRom(bytes);
-        dispatch({ type: "ROM_DETECTED", romName: detection.name, supported: detection.supported });
+        dispatch({
+          type: "ROM_DETECTED",
+          romName: detection.name,
+          supported: detection.supported,
+          maxRomCount: maxRomCount(bytes.length),
+        });
       } catch (err) {
         dispatch({ type: "FILE_FAILED", message: describeError(err) });
       }
@@ -178,17 +200,19 @@ export function useRandomizerApp() {
       dispatch({ type: "RANDOMIZE_START" });
       try {
         const base = baseFileNameRef.current;
+        const extension = extensionRef.current;
         const save = saveBytesRef.current;
         const firstSeed = BigInt(seedStr);
         const lastSeed = (firstSeed + BigInt(count - 1)).toString();
-        // one ROM without a save stays a plain .gba; everything else needs a ZIP
+        // one ROM without a save stays a plain ROM file; everything else needs a ZIP
         const zipped = count > 1 || save !== null;
-        const result = zipped
-          ? await randomizeBatch(bytes, firstSeed, count, options, base, save)
-          : await randomizeRom(bytes, firstSeed, options);
-        const blob = new Blob([result.buffer as ArrayBuffer], {
-          type: zipped ? "application/zip" : "application/octet-stream",
-        });
+        const blob = zipped
+          ? await randomizeBatch(bytes, firstSeed, count, options, base, extension, save, (done) =>
+              dispatch({ type: "RANDOMIZE_PROGRESS", done }),
+            )
+          : new Blob([(await randomizeRom(bytes, firstSeed, options)) as BlobPart], {
+              type: "application/octet-stream",
+            });
 
         revokeLastUrl();
         const url = URL.createObjectURL(blob);
@@ -199,7 +223,7 @@ export function useRandomizerApp() {
         dispatch({
           type: "RANDOMIZE_SUCCESS",
           downloadUrl: url,
-          downloadFileName: `${fileName}.${zipped ? "zip" : "gba"}`,
+          downloadFileName: `${fileName}.${zipped ? "zip" : extension}`,
           seeds,
         });
       } catch (err) {
@@ -226,7 +250,7 @@ export function useRandomizerApp() {
   }, []);
 
   const setRomCount = useCallback((count: number) => {
-    dispatch({ type: "COUNT_CHANGED", count: Math.min(Math.max(Math.trunc(count), 1), MAX_ROM_COUNT) });
+    dispatch({ type: "COUNT_CHANGED", count });
   }, []);
 
   // `null` removes the start save

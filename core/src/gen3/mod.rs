@@ -8,9 +8,15 @@ pub mod trainer_battles;
 pub mod wild_encounters;
 pub mod constants;
 pub mod item_generator;
+pub mod obedience;
 
 pub trait HasSpecies {
     fn set_species(&mut self, species: u16);
+}
+
+/// Writes `value` little-endian at `offset`, the byte order of every Gen 3 value.
+pub fn write_u16(rom: &mut [u8], offset: usize, value: u16) {
+    rom[offset..offset + 2].copy_from_slice(&value.to_le_bytes());
 }
 
 pub fn set_random<T: HasSpecies>(slots: &mut Vec<T>, valid_species: &[u16], rng: &mut StdRng) {
@@ -97,7 +103,7 @@ mod tests {
     #[test]
     #[ignore = "requires a local Emerald (U) ROM file that is not checked into the repo"]
     fn real_emerald_valid_species_excludes_the_placeholder_gap() {
-        let rom = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../roms/Pokemon - Emerald Version (USA, Europe).gba")).unwrap();
+        let rom = crate::read_test_rom(crate::EMERALD_U);
         // Emerald (U): PokedexOrder=0x31DC82, PokemonCount=411
         let valid = read_valid_species(&rom, 0x31DC82, 411, false);
 
@@ -126,7 +132,7 @@ mod tests {
     #[test]
     #[ignore = "requires a local Emerald (U) ROM file that is not checked into the repo"]
     fn real_emerald_valid_species_without_legendaries() {
-        let rom = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../roms/Pokemon - Emerald Version (USA, Europe).gba")).unwrap();
+        let rom = crate::read_test_rom(crate::EMERALD_U);
         let valid = read_valid_species(&rom, 0x31DC82, 411, true);
 
         assert_eq!(valid.len(), 365, "386 species minus 21 legendaries");

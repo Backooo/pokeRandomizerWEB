@@ -10,12 +10,24 @@ use rom_registry::lookup_rom;
 
 use crate::gen3::{
     item_generator::give_rare_candies,
+    obedience::patch_mew_deoxys_obedience,
     read_valid_species,
     starters::{randomize_frlg_starters, randomize_starters},
     static_encounters::randomize_static_encounters,
     trainer_battles::{randomize_all_trainer_battles, randomize_mossdeep_steven},
     wild_encounters::randomize_all_encounters,
 };
+
+#[cfg(test)]
+const ROM_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../roms/");
+#[cfg(test)]
+const EMERALD_U: &str = "Pokemon - Emerald Version (USA, Europe).gba";
+
+/// Reads a ROM from the local, gitignored `roms/` folder, for `#[ignore]` tests only.
+#[cfg(test)]
+fn read_test_rom(file_name: &str) -> Vec<u8> {
+    std::fs::read(format!("{ROM_DIR}{file_name}")).unwrap()
+}
 
 #[wasm_bindgen]
 pub struct Options {
@@ -40,16 +52,6 @@ impl Options {
             rare_candies_in_pc: false,
         }
     }
-}
-
-#[wasm_bindgen]
-pub fn return_length(input: &[u8]) -> usize {
-    input.len()
-}
-
-#[wasm_bindgen]
-pub fn rom_hash(input: &[u8]) -> u32 {
-    hash(input)
 }
 
 #[wasm_bindgen]
@@ -112,6 +114,10 @@ pub fn randomize_rom(mut rom: Vec<u8>, seed: u64, options: Options) -> Result<Ve
             randomize_mossdeep_steven(&mut rom, offset as usize, &valid_species, &mut rng);
         }
     }
+    // only these hand the player Pokémon, and a randomized Mew or Deoxys would disobey
+    if options.randomize_wild_pokemon || options.randomize_starter || options.randomize_static_encounters {
+        patch_mew_deoxys_obedience(&mut rom);
+    }
     if options.rare_candies_in_pc {
         give_rare_candies(&mut rom, rom_info.pc_potion_offset as usize);
     }
@@ -124,8 +130,28 @@ mod tests {
     use crate::gen3::trainer_battles::{read_trainer_header, read_trainer_pokemon_slots};
     use crate::gen3::wild_encounters::{read_all_headers, read_info};
 
-    const ROM_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../roms/");
     const FORCED: u16 = 411; // last valid internal ID (Chimecho) — edge of the scrambled Gen3 range
+
+    #[test]
+    #[ignore = "requires a local Emerald (U) ROM file that is not checked into the repo"]
+    fn randomize_rom_is_deterministic_and_leaves_the_rom_alone_with_everything_off() {
+        let rom = read_test_rom(EMERALD_U);
+        let run = |seed| randomize_rom(rom.clone(), seed, Options::new()).unwrap();
+
+        // assert! instead of assert_eq!, which would print 16 MB on failure
+        assert!(run(7) == run(7), "same seed + same ROM must give the same ROM");
+        assert!(run(7) != run(8), "different seeds should give different ROMs");
+
+        let everything_off = Options {
+            randomize_wild_pokemon: false,
+            randomize_starter: false,
+            randomize_static_encounters: false,
+            randomize_trainer_battles: false,
+            ban_legendaries: false,
+            rare_candies_in_pc: false,
+        };
+        assert!(randomize_rom(rom.clone(), 7, everything_off).unwrap() == rom, "nothing selected, nothing changed");
+    }
 
     fn species_at(rom: &[u8], offset: usize) -> u16 {
         u16::from_le_bytes([rom[offset], rom[offset + 1]])
@@ -137,10 +163,7 @@ mod tests {
     #[test]
     #[ignore = "requires a local Emerald (U) ROM file that is not checked into the repo"]
     fn forcing_one_species_reaches_every_location_in_a_real_rom() {
-        let mut rom = std::fs::read(format!(
-            "{ROM_DIR}Pokemon - Emerald Version (USA, Europe).gba"
-        ))
-        .unwrap();
+        let mut rom = read_test_rom(EMERALD_U);
         let info = lookup_rom(hash(&rom)).expect("Emerald (U) must be a known ROM");
         let forced = [FORCED];
         let mut rng = StdRng::seed_from_u64(0);
@@ -167,16 +190,9 @@ mod tests {
         let pc_offset = info.pc_potion_offset as usize;
         give_rare_candies(&mut rom, pc_offset);
 
-        // wild: (slot count per type) land 12, water 5, rock smash 5, fishing 10
         let mut wild_slots = 0;
         for header in read_all_headers(&rom, wild_offset) {
-            let types = [
-                (header.land_mons_offset, 12),
-                (header.water_mons_offset, 5),
-                (header.rock_smash_mons_offset, 5),
-                (header.fishing_mons_offset, 10),
-            ];
-            for (info_offset, count) in types {
+            for (info_offset, count) in header.encounter_types() {
                 let Some(info_offset) = info_offset else {
                     continue;
                 };
@@ -217,7 +233,7 @@ mod tests {
 
         let mut trainer_mons = 0;
         for i in 0..trainer_count {
-            let header = read_trainer_header(&rom, trainer_offset + i * entry_size);
+            let header = read_trainer_header(&rom, trainer_offset + i * entry_size, entry_size);
             let step = if header.poke_data_type & 1 != 0 {
                 16
             } else {

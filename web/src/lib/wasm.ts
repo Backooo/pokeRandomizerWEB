@@ -1,4 +1,4 @@
-import init, { Options, randomize_rom, rom_hash, rom_info } from "../pkg/core";
+import init, { Options, randomize_rom, rom_info } from "../pkg/core";
 
 const UNKNOWN_ROM_NAME = "Unknown ROM";
 
@@ -12,16 +12,14 @@ function ensureInit(): Promise<void> {
 }
 
 export interface RomDetection {
-  hash: number;
   name: string;
   supported: boolean;
 }
 
 export async function detectRom(bytes: Uint8Array): Promise<RomDetection> {
   await ensureInit();
-  const hash = rom_hash(bytes);
   const name = rom_info(bytes);
-  return { hash, name, supported: name !== UNKNOWN_ROM_NAME };
+  return { name, supported: name !== UNKNOWN_ROM_NAME };
 }
 
 export interface RandomizeOptions {

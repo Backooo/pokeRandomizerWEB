@@ -1,4 +1,5 @@
 use rand::{Rng, rngs::StdRng};
+use crate::gen3::write_u16;
 
 pub struct StaticEncounter {
     #[allow(dead_code)] // shown in the spoiler log later
@@ -8,10 +9,8 @@ pub struct StaticEncounter {
 
 pub fn randomize_static_encounter(rom : &mut Vec<u8>, encounter: &StaticEncounter, valid_species: &[u16], rng: &mut StdRng) {
     let species = valid_species[rng.gen_range(0..valid_species.len())];
-    let bytes = species.to_le_bytes();
-    for offset in &encounter.species_offsets {
-        rom[*offset] = bytes[0];
-        rom[*offset+1] = bytes[1];
+    for &offset in &encounter.species_offsets {
+        write_u16(rom, offset, species);
     }
 }
 

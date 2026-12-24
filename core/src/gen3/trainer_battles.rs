@@ -1,6 +1,6 @@
 use rand::{Rng, rngs::StdRng};
 use crate::gen3::HasSpecies;
-use crate::gen3::set_random;
+use crate::gen3::{set_random, write_u16};
 use crate::gen3::constants::START_ADDRESS;
 
 
@@ -22,12 +22,14 @@ impl HasSpecies for TrainerPokemon {
     }
 }
 
-pub fn read_trainer_header(rom: &[u8], offset: usize) -> TrainerHeader {
+pub fn read_trainer_header(rom: &[u8], offset: usize, entry_size: usize) -> TrainerHeader {
     let poke_data_type = rom[offset];
-    let num_pokemon = rom[offset + 0x20];
+    // party size and party pointer end every entry; entries are 40 bytes, 32 in Japanese ROMs
+    let num_pokemon = rom[offset + entry_size - 8];
+    let pointer_pos = offset + entry_size - 4;
     // dummy/unused trainer slots (num_pokemon == 0) store a null pointer here; saturating_sub
     // avoids an underflow panic on those — the offset is never read when num_pokemon is 0 anyway
-    let pokemon_offset = u32::from_le_bytes(rom[offset+0x024..offset+0x028].try_into().unwrap())
+    let pokemon_offset = u32::from_le_bytes(rom[pointer_pos..pointer_pos + 4].try_into().unwrap())
         .saturating_sub(START_ADDRESS) as usize;
 
     TrainerHeader { poke_data_type, num_pokemon, pokemon_offset }
@@ -51,14 +53,12 @@ pub fn read_trainer_pokemon_slots(rom: &[u8], offset: usize, count: usize, step:
 
 pub fn write_trainer_species(rom: &mut Vec<u8>, offset: usize, slots: &[TrainerPokemon], step: usize) {
     for (i, slot) in slots.iter().enumerate() {
-        let bytes = slot.species.to_le_bytes();
-        rom[offset + i * step+4] = bytes[0];
-        rom[offset + 1 + i * step+4] = bytes[1];
+        write_u16(rom, offset + i * step + 4, slot.species);
     }
 }
 
-pub fn randomize_trainer_slot(rom: &mut Vec<u8>, offset: usize, valid_species: &[u16], rng: &mut StdRng) {
-    let header = read_trainer_header(rom, offset);
+pub fn randomize_trainer_slot(rom: &mut Vec<u8>, offset: usize, entry_size: usize, valid_species: &[u16], rng: &mut StdRng) {
+    let header = read_trainer_header(rom, offset, entry_size);
     let step = if header.poke_data_type & 1 != 0 {16} else {8};
     let count = header.num_pokemon as usize;
     let mut slots = read_trainer_pokemon_slots(rom, header.pokemon_offset, count, step);
@@ -69,7 +69,7 @@ pub fn randomize_trainer_slot(rom: &mut Vec<u8>, offset: usize, valid_species: &
 pub fn randomize_all_trainer_battles(rom: &mut Vec<u8>, table_offset: usize, entry_size: usize, trainer_count: usize, valid_species: &[u16], rng: &mut StdRng) {
     for i in 0..trainer_count {
         let offset = table_offset + i * entry_size;
-        randomize_trainer_slot(rom, offset, valid_species, rng);
+        randomize_trainer_slot(rom, offset, entry_size, valid_species, rng);
     }
 }
 
@@ -77,9 +77,7 @@ pub fn randomize_all_trainer_battles(rom: &mut Vec<u8>, table_offset: usize, ent
 /// table: 3 entries of 20 bytes (`species u16`, IV, level, nature, 6 EVs, 4 moves).
 pub fn randomize_mossdeep_steven(rom: &mut Vec<u8>, offset: usize, valid_species: &[u16], rng: &mut StdRng) {
     for i in 0..3 {
-        let species = valid_species[rng.gen_range(0..valid_species.len())];
-        let pos = offset + i * 20;
-        rom[pos..pos + 2].copy_from_slice(&species.to_le_bytes());
+        write_u16(rom, offset + i * 20, valid_species[rng.gen_range(0..valid_species.len())]);
     }
 }
 
@@ -99,7 +97,7 @@ mod tests {
         buf[0x20] = 4; // num_pokemon
         buf[0x24..0x28].copy_from_slice(&0x08123456u32.to_le_bytes());
 
-        let header = read_trainer_header(&buf, 0);
+        let header = read_trainer_header(&buf, 0, 40);
 
         assert_eq!(header.poke_data_type, 3);
         assert_eq!(header.num_pokemon, 4);
@@ -113,11 +111,26 @@ mod tests {
         buf[20 + 0x20] = 6; // num_pokemon
         buf[20 + 0x24..20 + 0x28].copy_from_slice(&0x08000064u32.to_le_bytes());
 
-        let header = read_trainer_header(&buf, 20);
+        let header = read_trainer_header(&buf, 20, 40);
 
         assert_eq!(header.poke_data_type, 1);
         assert_eq!(header.num_pokemon, 6);
         assert_eq!(header.pokemon_offset, 0x64);
+    }
+
+    #[test]
+    fn read_trainer_header_reads_party_fields_from_the_end_of_a_32_byte_japanese_entry() {
+        // two 32-byte entries; the second one starts where a 40-byte layout would look
+        let mut buf = vec![0u8; 64];
+        buf[32 - 8] = 2; // num_pokemon of entry 0
+        buf[32 - 4..32].copy_from_slice(&0x08000100u32.to_le_bytes());
+        buf[32] = 0x99; // entry 1 data at +0x20 of entry 0
+        buf[36..40].copy_from_slice(&0x08FFFFFFu32.to_le_bytes()); // entry 1 data at +0x24 of entry 0
+
+        let header = read_trainer_header(&buf, 0, 32);
+
+        assert_eq!(header.num_pokemon, 2);
+        assert_eq!(header.pokemon_offset, 0x100);
     }
 
     #[test]
@@ -204,7 +217,7 @@ mod tests {
         rom[48 + 4..48 + 6].copy_from_slice(&2u16.to_le_bytes());
 
         let mut rng = StdRng::seed_from_u64(1);
-        randomize_trainer_slot(&mut rom, 0, &all_species(), &mut rng);
+        randomize_trainer_slot(&mut rom, 0, 40, &all_species(), &mut rng);
 
         let slots = read_trainer_pokemon_slots(&rom, 40, 2, 8);
         assert_eq!(slots[0].level, 5, "level must never change");
@@ -228,11 +241,11 @@ mod tests {
 
         let mut rom_a = build_rom();
         let mut rng_a = StdRng::seed_from_u64(9);
-        randomize_trainer_slot(&mut rom_a, 0, &all_species(), &mut rng_a);
+        randomize_trainer_slot(&mut rom_a, 0, 40, &all_species(), &mut rng_a);
 
         let mut rom_b = build_rom();
         let mut rng_b = StdRng::seed_from_u64(9);
-        randomize_trainer_slot(&mut rom_b, 0, &all_species(), &mut rng_b);
+        randomize_trainer_slot(&mut rom_b, 0, 40, &all_species(), &mut rng_b);
 
         assert_eq!(rom_a, rom_b, "same seed must produce the same randomized bytes");
     }
@@ -282,7 +295,7 @@ mod tests {
     #[test]
     #[ignore = "requires a local Emerald (U) ROM file that is not checked into the repo"]
     fn randomize_all_trainer_battles_against_a_real_rom_preserves_levels() {
-        let original = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../roms/Pokemon - Emerald Version (USA, Europe).gba")).unwrap();
+        let original = crate::read_test_rom(crate::EMERALD_U);
         let mut randomized = original.clone();
         let valid_species = crate::gen3::read_valid_species(&original, 0x31DC82, 411, false);
         let mut rng = StdRng::seed_from_u64(1);
@@ -297,8 +310,8 @@ mod tests {
         let mut changed_count = 0;
         for i in 0..trainer_count {
             let offset = table_offset + i * entry_size;
-            let orig_header = read_trainer_header(&original, offset);
-            let rand_header = read_trainer_header(&randomized, offset);
+            let orig_header = read_trainer_header(&original, offset, entry_size);
+            let rand_header = read_trainer_header(&randomized, offset, entry_size);
             let step = if orig_header.poke_data_type & 1 != 0 { 16 } else { 8 };
 
             let orig_slots = read_trainer_pokemon_slots(&original, orig_header.pokemon_offset, orig_header.num_pokemon as usize, step);

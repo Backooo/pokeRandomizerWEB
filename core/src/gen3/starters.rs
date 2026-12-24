@@ -1,22 +1,11 @@
 use rand::{Rng, rngs::StdRng};
-
+use crate::gen3::write_u16;
 
 pub fn randomize_starters(rom: &mut Vec<u8>, offset: usize, valid_species: &[u16], rng: &mut StdRng) {
-    let species1 = valid_species[rng.gen_range(0..valid_species.len())];
-    let bytes1 = species1.to_le_bytes();
-    rom[offset] = bytes1[0];
-    rom[offset+1] = bytes1[1];
-
-    let species2 = valid_species[rng.gen_range(0..valid_species.len())];
-    let bytes2 = species2.to_le_bytes();
-    rom[offset+2] = bytes2[0];
-    rom[offset+3] = bytes2[1];
-
-    let species3 = valid_species[rng.gen_range(0..valid_species.len())];
-    let bytes3 = species3.to_le_bytes();
-    rom[offset+4] = bytes3[0];
-    rom[offset+5] = bytes3[1];
+    for i in 0..3 {
+        write_u16(rom, offset + i * 2, valid_species[rng.gen_range(0..valid_species.len())]);
     }
+}
 
 /// Start of each Poké Ball script's species, relative to `StarterPokemon` (UPR-FVX `Gen3Constants`).
 const FRLG_STARTER_OFFSETS: [usize; 3] = [0, 515, 461];
@@ -26,10 +15,8 @@ const FRLG_RIVAL_PICK_OFFSET: usize = 5;
 pub fn randomize_frlg_starters(rom: &mut Vec<u8>, offset: usize, valid_species: &[u16], rng: &mut StdRng) {
     let starters: Vec<u16> = (0..3).map(|_| valid_species[rng.gen_range(0..valid_species.len())]).collect();
     for (i, ball_offset) in FRLG_STARTER_OFFSETS.iter().enumerate() {
-        let pos = offset + ball_offset;
-        rom[pos..pos + 2].copy_from_slice(&starters[i].to_le_bytes());
-        let rival_pos = pos + FRLG_RIVAL_PICK_OFFSET;
-        rom[rival_pos..rival_pos + 2].copy_from_slice(&starters[(i + 1) % 3].to_le_bytes());
+        write_u16(rom, offset + ball_offset, starters[i]);
+        write_u16(rom, offset + ball_offset + FRLG_RIVAL_PICK_OFFSET, starters[(i + 1) % 3]);
     }
 }
 

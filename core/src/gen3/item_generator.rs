@@ -1,10 +1,11 @@
 use crate::gen3::constants::{MAX_PC_ITEM_QUANTITY, RARE_CANDY};
+use crate::gen3::write_u16;
 
 /// Replaces the Potion in the new-game PC with a full stack of Rare Candies.
 /// `offset` points at the first new-game PC item slot: `item_id u16`, `quantity u16`.
 pub fn give_rare_candies(rom: &mut Vec<u8>, offset: usize) {
-    rom[offset..offset + 2].copy_from_slice(&RARE_CANDY.to_le_bytes());
-    rom[offset + 2..offset + 4].copy_from_slice(&MAX_PC_ITEM_QUANTITY.to_le_bytes());
+    write_u16(rom, offset, RARE_CANDY);
+    write_u16(rom, offset + 2, MAX_PC_ITEM_QUANTITY);
 }
 
 #[cfg(test)]

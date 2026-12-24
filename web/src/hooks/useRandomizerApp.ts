@@ -28,6 +28,7 @@ type Action =
   | { type: "RESET" };
 
 const MAX_SEED_DIGITS = 19; // safely inside u64::MAX (20 digits) for any 19-digit value
+const MAX_ROM_BYTES = 32 * 1024 * 1024; // the largest GBA cartridge
 
 // mirrors Options::new() on the Rust side
 export const ALL_OPTIONS: RandomizeOptions = {
@@ -121,6 +122,7 @@ export function useRandomizerApp() {
       baseFileNameRef.current = file.name.replace(/\.[^./]+$/, "") || "rom";
 
       try {
+        if (file.size > MAX_ROM_BYTES) throw new Error("This file is too big to be a GBA ROM (max 32 MB).");
         const buffer = await file.arrayBuffer();
         const bytes = new Uint8Array(buffer);
         romBytesRef.current = bytes;
@@ -152,8 +154,7 @@ export function useRandomizerApp() {
 
       dispatch({ type: "RANDOMIZE_START" });
       try {
-        const seedValue = seedStr.length > 0 ? BigInt(seedStr) : 0n;
-        const result = await randomizeRom(bytes, seedValue, options);
+        const result = await randomizeRom(bytes, BigInt(seedStr), options);
         const blob = new Blob([result.buffer as ArrayBuffer], { type: "application/octet-stream" });
 
         revokeLastUrl();
@@ -172,16 +173,17 @@ export function useRandomizerApp() {
     [revokeLastUrl],
   );
 
-  const runRandomize = useCallback(
-    () => performRandomize(state.seed, state.options),
-    [performRandomize, state.seed, state.options],
-  );
-
   const randomizeWithNewSeed = useCallback(() => {
     const seed = randomSeed();
     dispatch({ type: "SEED_CHANGED", seed });
     return performRandomize(seed, state.options);
   }, [performRandomize, state.options]);
+
+  // an empty seed field gets a fresh, visible seed, so the result can always be reproduced
+  const runRandomize = useCallback(
+    () => (state.seed ? performRandomize(state.seed, state.options) : randomizeWithNewSeed()),
+    [performRandomize, randomizeWithNewSeed, state.seed, state.options],
+  );
 
   const setOptions = useCallback((options: RandomizeOptions) => {
     dispatch({ type: "OPTIONS_CHANGED", options });

@@ -1,7 +1,7 @@
 use rand::rngs::StdRng;
 use crate::gen3::HasSpecies;
 use crate::gen3::constants::START_ADDRESS;
-use crate::gen3::set_random;
+use crate::gen3::{set_random, write_u16};
 
 impl HasSpecies for WildPokemon {
     fn set_species(&mut self, species: u16) {
@@ -19,44 +19,44 @@ pub struct WildPokemonHeader {
     pub fishing_mons_offset: Option<u32>,
 }
 
+impl WildPokemonHeader {
+    /// Each encounter type's info offset with its slot count: land, water, rock smash, fishing.
+    pub fn encounter_types(&self) -> [(Option<u32>, usize); 4] {
+        [
+            (self.land_mons_offset, 12),
+            (self.water_mons_offset, 5),
+            (self.rock_smash_mons_offset, 5),
+            (self.fishing_mons_offset, 10),
+        ]
+    }
+}
+
 pub struct WildPokemonInfo {
     pub wild_pokemon_offset: u32,
 }
 
-#[derive(Debug, PartialEq)]
 pub struct WildPokemon {
+    #[allow(dead_code)] // level ranges belong in the spoiler log
     min_level: u8,
+    #[allow(dead_code)]
     max_level: u8,
     species: u16,
 }
 
-#[derive(Debug, PartialEq)]
-pub struct RandomizedEncounters {
-    pub land: Option<(usize, Vec<WildPokemon>)>,
-    pub water: Option<(usize, Vec<WildPokemon>)>,
-    pub rock_smash: Option<(usize, Vec<WildPokemon>)>,
-    pub fishing: Option<(usize, Vec<WildPokemon>)>,
+/// Reads a GBA pointer as a file offset; a null pointer means the map has no such table.
+fn read_pointer(rom: &[u8], offset: usize) -> Option<u32> {
+    let raw = u32::from_le_bytes(rom[offset..offset + 4].try_into().unwrap());
+    if raw == 0 { None } else { Some(raw - START_ADDRESS) }
 }
 
 pub fn read_header(rom: &[u8], offset: usize) -> WildPokemonHeader {
-    let map_group = rom[offset];
-    let map_num = rom[offset+1];
-    let land_mons_offset_raw = u32::from_le_bytes(rom[offset+4..offset+8].try_into().unwrap());
-    let land_mons_offset = if land_mons_offset_raw == 0 { None } else {Some(land_mons_offset_raw - START_ADDRESS)};
-    let water_mons_offset_raw = u32::from_le_bytes(rom[offset+8..offset+12].try_into().unwrap());
-    let water_mons_offset = if water_mons_offset_raw == 0 { None } else {Some(water_mons_offset_raw - START_ADDRESS)};
-    let rock_smash_mons_offset_raw = u32::from_le_bytes(rom[offset+12..offset+16].try_into().unwrap());
-    let rock_smash_mons_offset = if rock_smash_mons_offset_raw == 0 { None } else {Some(rock_smash_mons_offset_raw - START_ADDRESS)};
-    let fishing_mons_offset_raw = u32::from_le_bytes(rom[offset+16..offset+20].try_into().unwrap());
-    let fishing_mons_offset = if fishing_mons_offset_raw == 0 { None } else {Some(fishing_mons_offset_raw - START_ADDRESS)};
-
     WildPokemonHeader {
-        map_group,
-        map_num,
-        land_mons_offset,
-        water_mons_offset,
-        rock_smash_mons_offset,
-        fishing_mons_offset,
+        map_group: rom[offset],
+        map_num: rom[offset + 1],
+        land_mons_offset: read_pointer(rom, offset + 4),
+        water_mons_offset: read_pointer(rom, offset + 8),
+        rock_smash_mons_offset: read_pointer(rom, offset + 12),
+        fishing_mons_offset: read_pointer(rom, offset + 16),
     }
 }
 
@@ -107,62 +107,20 @@ fn read_encounter(rom: &[u8], offset: Option<u32>, count: usize) -> Option<(usiz
     Some((wild_offset, slots))
 }
 
-pub fn randomize_encounters(rom: &[u8], header: &WildPokemonHeader, valid_species: &[u16], rng: &mut StdRng) -> RandomizedEncounters {
-    let land = if let Some((land_offset, mut l)) = read_encounter(rom, header.land_mons_offset, 12) {
-        set_random(&mut l, valid_species, rng);
-        Some((land_offset, l))
-    } else {
-        None
-    };
-    let water = if let Some((water_offset, mut w)) = read_encounter(rom, header.water_mons_offset,5) {
-        set_random(&mut w, valid_species, rng);
-        Some((water_offset, w))
-    } else {
-        None
-    };
-    let rock_smash = if let Some((rock_offset, mut r)) = read_encounter(rom, header.rock_smash_mons_offset, 5) {
-        set_random(&mut r, valid_species, rng);
-        Some((rock_offset, r))
-    } else {
-        None
-    };
-    let fishing = if let Some((fishing_offset, mut f)) = read_encounter(rom, header.fishing_mons_offset, 10) {
-        set_random(&mut f, valid_species, rng);
-        Some((fishing_offset, f))
-    } else {
-        None
-    };
-    RandomizedEncounters { land, water, rock_smash, fishing }
-}
-
 pub fn randomize_all_encounters(rom: &mut Vec<u8>, table_offset: usize, valid_species: &[u16], rng: &mut StdRng) {
-    let headers = read_all_headers(rom, table_offset);
-    for header in &headers{
-        let encounters = randomize_encounters(rom, &header, valid_species, rng);
-        write_encounters(rom, &encounters);
+    for header in read_all_headers(rom, table_offset) {
+        for (info_offset, count) in header.encounter_types() {
+            if let Some((slots_offset, mut slots)) = read_encounter(rom, info_offset, count) {
+                set_random(&mut slots, valid_species, rng);
+                write_species(rom, slots_offset, &slots);
+            }
+        }
     }
 }
 
 pub fn write_species(rom: &mut Vec<u8>, offset: usize, slots: &[WildPokemon]) {
     for (i, slot) in slots.iter().enumerate() {
-        let bytes = slot.species.to_le_bytes();
-        rom[offset + i * 4+2] = bytes[0];
-        rom[offset + 1 + i * 4+2] = bytes[1];
-    }
-}
-
-pub fn write_encounters(rom: &mut Vec<u8>, encounters: &RandomizedEncounters) {
-    if let Some((offset, slots)) = &encounters.land{
-        write_species(rom, *offset, slots);
-    }
-    if let Some((offset, slots)) = &encounters.water{
-        write_species(rom, *offset, slots);
-    }
-    if let Some((offset, slots)) = &encounters.rock_smash{
-        write_species(rom, *offset, slots);
-    }
-    if let Some((offset, slots)) = &encounters.fishing{
-        write_species(rom, *offset, slots);
+        write_u16(rom, offset + i * 4 + 2, slot.species);
     }
 }
 
@@ -174,7 +132,7 @@ mod tests {
     #[test]
     #[ignore = "requires a local Emerald (U) ROM file that is not checked into the repo"]
     fn test_read_header() {
-        let rom = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../roms/Pokemon - Emerald Version (USA, Europe).gba")).unwrap();
+        let rom = crate::read_test_rom(crate::EMERALD_U);
         let header = read_header(&rom, 0x552D48);
         let info = read_info(&rom, header.land_mons_offset.unwrap().try_into().unwrap());
         let slots = read_wild_pokemon_slots(&rom, info.wild_pokemon_offset.try_into().unwrap(), 12);
@@ -186,7 +144,7 @@ mod tests {
     #[test]
     #[ignore = "requires a local Emerald (U) ROM file that is not checked into the repo"]
     fn find_route_101() {
-        let rom = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../roms/Pokemon - Emerald Version (USA, Europe).gba")).unwrap();
+        let rom = crate::read_test_rom(crate::EMERALD_U);
 
         let headers = read_all_headers(&rom, 0x552D48);
 
@@ -209,25 +167,23 @@ mod tests {
     #[test]
     #[ignore = "requires a local Emerald (U) ROM file that is not checked into the repo"]
     fn test_random_encounters() {
-        let rom = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../roms/Pokemon - Emerald Version (USA, Europe).gba")).unwrap();
-        let header: WildPokemonHeader = read_header(&rom, 0x552D48);
+        let rom = crate::read_test_rom(crate::EMERALD_U);
         let valid_species = crate::gen3::read_valid_species(&rom, 0x31DC82, 411, false);
+        let randomize = |seed| {
+            let mut out = rom.clone();
+            randomize_all_encounters(&mut out, 0x552D48, &valid_species, &mut StdRng::seed_from_u64(seed));
+            out
+        };
 
-        let mut rng_a1 = StdRng::seed_from_u64(1);
-        let result_a1 = randomize_encounters(&rom, &header, &valid_species, &mut rng_a1);
-        let mut rng_a2 = StdRng::seed_from_u64(1);
-        let result_a2 = randomize_encounters(&rom, &header, &valid_species, &mut rng_a2);
-        assert_eq!(result_a1, result_a2, "same seed must produce the same result");
-
-        let mut rng_b = StdRng::seed_from_u64(2);
-        let result_b = randomize_encounters(&rom, &header, &valid_species, &mut rng_b);
-        assert_ne!(result_a1, result_b, "different seeds should usually produce different results");
+        // assert! instead of assert_eq!, which would print 16 MB on failure
+        assert!(randomize(1) == randomize(1), "same seed must produce the same result");
+        assert!(randomize(1) != randomize(2), "different seeds should usually produce different results");
     }
 
     #[test]
     #[ignore = "requires a local Emerald (U) ROM file that is not checked into the repo"]
     fn test_full_rom_randomization() {
-        let original = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../roms/Pokemon - Emerald Version (USA, Europe).gba")).unwrap();
+        let original = crate::read_test_rom(crate::EMERALD_U);
         let mut randomized = original.clone();
         let valid_species = crate::gen3::read_valid_species(&original, 0x31DC82, 411, false);
         let mut rng = StdRng::seed_from_u64(1);

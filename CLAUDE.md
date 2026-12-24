@@ -39,17 +39,18 @@ is no server. An open-source release is planned.
 
 ```
 core/                           Rust crate (cdylib + rlib): wasm-bindgen, crc32fast, rand
-  src/lib.rs                    WASM boundary: Options, randomize_rom, rom_info, rom_hash
+  src/lib.rs                    WASM boundary: Options, randomize_rom, rom_info; test ROM helper
   src/ini/mod.rs                split_section, parse_field, parse_hex_u32
   src/rom_registry/gen3.rs      RomInfo; parses the embedded gen3_offsets.ini once (OnceLock),
                                 resolves CopyFrom, lookup_rom()
-  src/gen3/mod.rs               HasSpecies, set_random, read_valid_species
+  src/gen3/mod.rs               HasSpecies, set_random, write_u16, read_valid_species
   src/gen3/constants.rs         START_ADDRESS, GEN3_LEGENDARIES, RARE_CANDY, MAX_PC_ITEM_QUANTITY
   src/gen3/wild_encounters.rs   header/info/slot parsing, randomize + write
   src/gen3/starters.rs          randomize_starters (RSE), randomize_frlg_starters
   src/gen3/static_encounters.rs StaticEncounter, randomize_static_encounter(s)
   src/gen3/trainer_battles.rs   trainer table + Mossdeep Steven
   src/gen3/item_generator.rs    give_rare_candies (new-game PC item)
+  src/gen3/obedience.rs         patch_mew_deoxys_obedience
 web/                            Vite + React + TypeScript frontend, imports web/src/pkg
 romentries/gen1..7_offsets.ini  offset data from UPR-FVX (license: section 8); only gen3 is used
 roms/                           local only, gitignored
@@ -59,9 +60,11 @@ Build: in `web/`, `npm run dev` / `npm run build` first run
 `wasm-pack build ../core --target web --out-dir ../web/src/pkg --out-name core`
 (needs `wasm-pack` and the `wasm32-unknown-unknown` target).
 
-Tests: `cargo test` in `core/`. Tests that need a real ROM are `#[ignore]`; run them with
-`cargo test -- --include-ignored` when `roms/Pokemon - Emerald Version (USA, Europe).gba` is
-present. The forcing test in `lib.rs` writes `roms/forced-411.gba` for emulator checks.
+Tests: `cargo test` in `core/`. Tests that need a real ROM are `#[ignore]` and load it with
+`crate::read_test_rom(crate::EMERALD_U)`; run them with `cargo test -- --include-ignored`
+when `roms/Pokemon - Emerald Version (USA, Europe).gba` (and, for the obedience test,
+`roms/Pokemon - Sapphire Version (USA).gba`) are present. The forcing test in `lib.rs` writes
+`roms/forced-411.gba` for emulator checks.
 
 Public WASM API:
 - `randomize_rom(rom: Vec<u8>, seed: u64, options: Options) -> Result<Vec<u8>, JsValue>`.
@@ -71,14 +74,15 @@ Public WASM API:
   `randomize_static_encounters`, `randomize_trainer_battles`, `ban_legendaries`,
   `rare_candies_in_pc`. Defaults in `Options::new()` are mirrored by `ALL_OPTIONS` in
   `web/src/hooks/useRandomizerApp.ts`; `web/src/lib/wasm.ts` maps the camelCase fields.
-- `rom_info(&[u8]) -> String` (display name or `"Unknown ROM"`), `rom_hash(&[u8]) -> u32`.
+- `rom_info(&[u8]) -> String` (display name or `"Unknown ROM"`).
 
 ## 4. Pipeline and conventions
 
 `randomize_rom`: hash the ROM (CRC32) → `lookup_rom()` → `RomInfo` →
 `read_valid_species()` → create **one** `StdRng::seed_from_u64(seed)` → pass the same
 `&mut rng` through every enabled randomizer in this order: wild encounters, starters, static
-encounters, trainers (then Mossdeep Steven) → fixed patches (Rare Candies) → return the ROM.
+encounters, trainers (then Mossdeep Steven) → fixed patches (Mew/Deoxys obedience when wild,
+starters or statics are on; Rare Candies) → return the ROM.
 
 - Never re-seed per category or per map: that would give every map the same random pattern.
 - Same seed + same options must always produce the same ROM.
@@ -123,14 +127,21 @@ encounters, trainers (then Mossdeep Steven) → fixed patches (Rare Candies) →
   *all* offsets. Roaming Pokémon (`RoamingPokemon{}` in the ini) are not covered. The
   Emerald (U) list has 25 `StaticPokemon{}` lines.
 - **Trainers:** Emerald (U) `TrainerData=0x310030`, `TrainerEntrySize=40`, `TrainerCount=0x357`.
-  Per entry: byte 0 is `poke_data_type`; `num_pokemon` at `+0x20`; team pointer (u32, subtract
-  the ROM base) at `+0x24`. Team blocks are 8 bytes if `poke_data_type & 1 == 0`, otherwise
+  Per entry: byte 0 is `poke_data_type`; `num_pokemon` at `entry_size - 8`; team pointer (u32,
+  subtract the ROM base) at `entry_size - 4`. Entries are 40 bytes, but **32 in the Japanese
+  ROMs** (Ruby/Sapphire/Emerald/FireRed/LeafGreen (J)), so never hard-code `+0x20`. Team blocks are 8 bytes if `poke_data_type & 1 == 0`, otherwise
   16 bytes; `level` at `+2`, `species u16` at `+4` in both. Entry 0 is a dummy with
   `num_pokemon == 0` and a null pointer (handled by `saturating_sub`). Custom moves stay
   when the species changes.
 - **Mossdeep Steven (Emerald only):** his multi-battle team is not in the trainer table.
   `MossdeepStevenTeamOffset` → 3 entries of 20 bytes: `species u16`, IV, level, nature,
   6 EVs, 4 move `u16`s. Emerald (U): Metang/Skarmory/Aggron (internal 399/227/384), Lv 42–44.
+- **Mew/Deoxys obedience (Emerald, FRLG):** the obedience routine makes both disobey unless
+  they come from an event. Signature: `CD 21 49 00 88 42 ?? D0` (`movs r1,#0xCD; lsls r1,#1`
+  = 410 Deoxys; `cmp r0,r1; beq`), and `97 28` (`cmp r0,#0x97`, Mew) at `+0x16`. Zeroing
+  `+0` and `+0x16` makes both compare against species 0 (UPR-FVX does the same). Emerald (U):
+  `0x45C70`. Ruby/Sapphire have no such check. Found by signature, so no per-ROM offsets;
+  FRLG is unverified (no ROM).
 - **New-game PC items:** `PCPotionOffset` points at the PC item list: `item_id u16`,
   `quantity u16` slots ending with `{0, 0}`. Vanilla is Potion (13) × 1. A PC slot holds
   up to 999. Checked on Emerald (U) and Sapphire (U).
@@ -153,16 +164,15 @@ Done:
 - Randomizers: wild encounters, starters, static encounters, trainer teams (including
   Mossdeep Steven); each one can be toggled; optional legendary ban.
 - Extras: 999 Rare Candies in the starting PC.
+- Mew and Deoxys obey in Emerald/FRLG when they can come from randomization.
 - Frontend: upload, ROM detection, options, seed, download.
-- Tests: unit tests on synthetic byte buffers, plus `#[ignore]` tests against Emerald (U).
+- Tests: unit tests on synthetic byte buffers, plus `#[ignore]` tests against Emerald (U),
+  including `randomize_rom` itself (same seed → same ROM, everything off → ROM unchanged).
 
 Not verified:
 - In-game behaviour on FireRed/LeafGreen and on non-English ROMs (only Emerald (U) and
   Sapphire (U) ROMs are available locally). FRLG starter offsets come from UPR-FVX.
-
-Known small to-dos:
-- `return_length` in `lib.rs` is a leftover debug export.
-- ROM tests hard-code the Emerald (U) path.
+- The Mew/Deoxys patch in-game (only checked at byte level in Emerald (U)).
 
 ## 7. Roadmap
 
@@ -171,8 +181,6 @@ A feature is only done when it works on every supported version, or the gap is l
 1. **Close the Gen 3 gaps:**
    - FRLG: Prof. Oak's starter text still names the original starters (needs a Gen 3 text
      encoder; `StarterText[]` in the ini says where).
-   - Emerald/FRLG: a randomized Mew or Deoxys disobeys, because the game checks for an event
-     origin (UPR-FVX applies an obedience patch, `attemptObedienceEvolutionPatches`).
    - FRLG: Pokémon outside the Kanto Dex need the National Dex for some evolutions (UPR offers
      a National Dex tweak, `NationalDexTweakPossible`).
 2. **Nuzlocke features**, easiest first:

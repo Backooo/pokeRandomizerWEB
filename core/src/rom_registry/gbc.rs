@@ -1,0 +1,179 @@
+//! Gen 1 and Gen 2 ROMs (Red/Blue/Yellow/Green, Gold/Silver/Crystal), from `gen1_offsets.ini`
+//! and `gen2_offsets.ini`. Matched like UPR: header title (Gen 1) or 4-letter code (Gen 2), mask
+//! ROM version, non-Japanese flag, and where the ini gives one, the header's global checksum.
+
+use std::sync::OnceLock;
+
+use crate::ini::{parse_field, parse_number, resolve_copy_from, split_section};
+
+#[derive(Clone)]
+pub struct GbcRomInfo {
+    pub name: String,
+    pub generation: u8,
+    /// Gen 1: the title at 0x134; Gen 2: the game code at 0x13F.
+    pub signature: String,
+    pub version: u8,
+    pub non_japanese: u8,
+    pub checksum_in_header: Option<u16>,
+    pub is_yellow: bool,
+    /// Gen 1 only: species bytes are internal indices, mapped to the Pokédex by this table.
+    pub internal_pokemon_count: usize,
+    pub pokedex_order: usize,
+    pub stats: usize,
+    /// Red/Blue keep Mew's base stats outside the table.
+    pub mew_stats: Option<usize>,
+    pub wild: usize,
+    pub old_rod: usize,
+    pub good_rod: usize,
+    pub super_rod: usize,
+    pub fishing: usize,
+    pub headbutt: usize,
+    pub headbutt_areas: usize,
+    pub bug_contest: usize,
+    pub starters: [Vec<usize>; 3],
+    pub pikachu_happiness_check: Option<usize>,
+    pub trainer_table: usize,
+    pub trainers_per_class: Vec<usize>,
+    pub fleeing_data: Option<usize>,
+    /// Species byte offsets of each static encounter (not the Game Corner, ghost Marowak or Odd Egg).
+    pub statics: Vec<Vec<usize>>,
+}
+
+fn list(value: &str) -> Vec<usize> {
+    value.trim_matches(['[', ']']).split(',').filter_map(|v| parse_number(v.trim())).map(|v| v as usize).collect()
+}
+
+fn friendly_name(section: &str, generation: u8) -> String {
+    let (game, rest) = section.split_once(" (").unwrap_or((section, ")"));
+    let region = match rest.trim_end_matches(')').split([' ', ')']).next().unwrap_or("") {
+        "U" => "USA, Europe",
+        "J" => "Japan",
+        "G" => "Germany",
+        "F" => "France",
+        "S" => "Spain",
+        "I" => "Italy",
+        "K" => "Korea",
+        other => other,
+    };
+    let detail = rest.trim_end_matches(')').split_once(' ').map(|(_, d)| format!(" ({})", d.trim_matches([')', '(']))).unwrap_or_default();
+    let detail = if section.contains("T-Eng") { " (English Fan Translation)".to_string() } else { detail };
+    let _ = generation;
+    format!("Pokemon - {game} Version ({region}){detail}")
+}
+
+fn parse_rom_info(section: &str, content: &str, generation: u8) -> Option<GbcRomInfo> {
+    let hex = |key: &str| parse_field(content, key).and_then(parse_number).map(|v| v as usize);
+    let supports_statics = parse_field(content, "StaticPokemonSupport") != Some("0");
+    let statics = content
+        .lines()
+        .filter(|line| supports_statics && line.starts_with("StaticPokemon{}="))
+        .filter_map(|line| line.split_once("Species=[").and_then(|(_, rest)| rest.split_once(']')).map(|(l, _)| list(l)))
+        .filter(|offsets| !offsets.is_empty())
+        .collect();
+    let starter = |n: u8| parse_field(content, &format!("StarterOffsets{n}")).map(list).unwrap_or_default();
+    Some(GbcRomInfo {
+        name: friendly_name(section, generation),
+        generation,
+        signature: parse_field(content, "Game")?.to_string(),
+        version: parse_field(content, "Version")?.parse().ok()?,
+        non_japanese: parse_field(content, "NonJapanese")?.parse().ok()?,
+        checksum_in_header: hex("CRCInHeader").map(|v| v as u16),
+        is_yellow: parse_field(content, "Type") == Some("Yellow"),
+        internal_pokemon_count: hex("InternalPokemonCount").unwrap_or(0),
+        pokedex_order: hex("PokedexOrder").unwrap_or(0),
+        stats: hex("PokemonStatsOffset")?,
+        mew_stats: hex("MewStatsOffset").filter(|&o| o != 0),
+        wild: hex(if generation == 1 { "WildPokemonTableOffset" } else { "WildPokemonOffset" })?,
+        old_rod: hex("OldRodOffset").unwrap_or(0),
+        good_rod: hex("GoodRodOffset").unwrap_or(0),
+        super_rod: hex("SuperRodTableOffset").unwrap_or(0),
+        fishing: hex("FishingWildsOffset").unwrap_or(0),
+        headbutt: hex("HeadbuttWildsOffset").unwrap_or(0),
+        headbutt_areas: hex("HeadbuttTableSize").unwrap_or(0),
+        bug_contest: hex("BCCWildsOffset").unwrap_or(0),
+        starters: [starter(1), starter(2), starter(3)],
+        pikachu_happiness_check: hex("PikachuHappinessCheckOffset").filter(|&o| o != 0),
+        trainer_table: hex("TrainerDataTableOffset")?,
+        trainers_per_class: parse_field(content, "TrainerDataClassCounts").map(list).unwrap_or_default(),
+        fleeing_data: hex("FleeingDataOffset"),
+        statics,
+    })
+}
+
+fn known_roms() -> &'static Vec<GbcRomInfo> {
+    static ROMS: OnceLock<Vec<GbcRomInfo>> = OnceLock::new();
+    ROMS.get_or_init(|| {
+        // the Gen 2 ini has Japanese text in a legacy encoding; keys and offsets are ASCII
+        let gen1 = String::from_utf8_lossy(include_bytes!("../../../romentries/gen1_offsets.ini"));
+        let gen2 = String::from_utf8_lossy(include_bytes!("../../../romentries/gen2_offsets.ini"));
+        let mut roms = Vec::new();
+        for (raw, generation) in [(gen1.as_ref(), 1), (gen2.as_ref(), 2)] {
+            let sections = split_section(raw, |_| true);
+            roms.extend(sections.iter().filter_map(|(name, content)| parse_rom_info(name, &resolve_copy_from(&sections, content), generation)));
+        }
+        roms
+    })
+}
+
+/// The global checksum the GB header stores big-endian at 0x14E.
+fn header_checksum(rom: &[u8]) -> u16 {
+    u16::from_be_bytes([rom[0x14E], rom[0x14F]])
+}
+
+pub fn lookup_rom(rom: &[u8]) -> Option<&'static GbcRomInfo> {
+    if rom.len() < 0x150 {
+        return None;
+    }
+    let matches = |info: &&GbcRomInfo| {
+        let at = if info.generation == 1 { 0x134 } else { 0x13F };
+        rom.get(at..at + info.signature.len()) == Some(info.signature.as_bytes())
+            && rom[0x14C] == info.version
+            && rom[0x14A] == info.non_japanese
+    };
+    let checksum = header_checksum(rom);
+    // a section with the matching header checksum wins over one that gives none (UPR's order)
+    known_roms()
+        .iter()
+        .filter(matches)
+        .find(|info| info.checksum_in_header == Some(checksum))
+        .or_else(|| known_roms().iter().filter(matches).find(|info| info.checksum_in_header.is_none()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_gbc_section_parses_with_what_the_randomizers_need() {
+        let roms = known_roms();
+        assert_eq!(roms.len(), 20 + 24);
+        for info in roms {
+            assert!(!info.starters[0].is_empty(), "{}: starters", info.name);
+            // the Japanese Gen 2 sections have (or inherit) StaticPokemonSupport=0
+            let japanese_gen2 = info.generation == 2 && info.name.contains("(Japan)");
+            assert!(japanese_gen2 || !info.statics.is_empty(), "{}: statics", info.name);
+            if info.generation == 1 {
+                assert_eq!(info.trainers_per_class.len(), 47, "{}: 47 trainer classes", info.name);
+                assert!(info.internal_pokemon_count >= 151 && info.pokedex_order != 0, "{}", info.name);
+            } else {
+                assert!(info.fishing != 0 && info.headbutt_areas > 0 && info.bug_contest != 0, "{}", info.name);
+            }
+        }
+    }
+
+    #[test]
+    fn same_titles_are_told_apart_by_the_header_checksum() {
+        let mut header = vec![0u8; 0x150];
+        header[0x134..0x134 + 11].copy_from_slice(b"POKEMON RED");
+        header[0x14A] = 1;
+        assert_eq!(lookup_rom(&header).unwrap().name, "Pokemon - Red Version (USA, Europe)", "no checksum entry: Red (U)");
+        header[0x14E..0x150].copy_from_slice(&0x7AFCu16.to_be_bytes());
+        assert_eq!(lookup_rom(&header).unwrap().name, "Pokemon - Red Version (France)");
+
+        let mut crystal = vec![0u8; 0x150];
+        crystal[0x13F..0x143].copy_from_slice(b"BYTE");
+        crystal[0x14A] = 1;
+        crystal[0x14C] = 1;
+        assert_eq!(lookup_rom(&crystal).unwrap().name, "Pokemon - Crystal Version (USA, Europe) (1.1)");
+    }
+}

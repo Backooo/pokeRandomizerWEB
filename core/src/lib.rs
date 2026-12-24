@@ -3,6 +3,7 @@ use rand::{SeedableRng, rngs::StdRng};
 use wasm_bindgen::prelude::*;
 
 mod bps;
+mod gbc;
 mod gen3;
 mod gen4;
 mod gen5;
@@ -12,6 +13,7 @@ mod rom_registry;
 mod tables;
 mod zip;
 
+use rom_registry::gbc::GbcRomInfo;
 use rom_registry::gen4::Gen4RomInfo;
 use rom_registry::gen5::Gen5RomInfo;
 use rom_registry::{RomInfo, lookup_rom};
@@ -101,14 +103,20 @@ impl Options {
 /// A ROM this tool knows, by generation.
 #[derive(Clone, Copy)]
 enum Game {
+    Gbc(&'static GbcRomInfo),
     Gen3(&'static RomInfo),
     Gen4(&'static Gen4RomInfo),
     Gen5(&'static Gen5RomInfo),
 }
 
 impl Game {
-    /// DS ROMs by header game code and version, GBA ROMs by CRC32.
+    /// GB/GBC and DS ROMs by their headers, GBA ROMs by CRC32.
     fn detect(rom: &[u8]) -> Option<Game> {
+        if rom.len() <= gbc::MAX_ROM_SIZE {
+            if let Some(info) = rom_registry::gbc::lookup_rom(rom) {
+                return Some(Game::Gbc(info));
+            }
+        }
         if nds::is_nds(rom) {
             let view = nds::NdsView { bytes: rom };
             let (code, version) = (view.game_code(), view.version());
@@ -124,6 +132,7 @@ impl Game {
 
     fn name(&self) -> &'static str {
         match self {
+            Game::Gbc(info) => &info.name,
             Game::Gen3(info) => &info.name,
             Game::Gen4(info) => &info.name,
             Game::Gen5(info) => &info.name,
@@ -177,7 +186,7 @@ impl RomBatch {
             let title = format!("{}, seed {}\nOptions: {}", self.game.name(), seed, self.options.summary());
             let log = match self.game {
                 Game::Gen3(info) => spoiler_log(&rom, info, &title),
-                Game::Gen4(_) | Game::Gen5(_) => {
+                Game::Gbc(_) | Game::Gen4(_) | Game::Gen5(_) => {
                     format!("{}\n\nSpoiler logs are only available for Gen 3 games so far.\n", title)
                 }
             };
@@ -232,6 +241,7 @@ pub fn edit_save(save: Vec<u8>, box_fainted: bool, money: Option<u32>) -> Result
 fn prepare(rom: &[u8], options: &Options) -> Result<(Game, SpeciesPool), JsValue> {
     let game = Game::detect(rom).ok_or_else(|| JsValue::from_str("Unknown ROM"))?;
     let pool = match game {
+        Game::Gbc(info) => gbc::species_pool(rom, info, options).map_err(|e| JsValue::from_str(&e))?,
         Game::Gen3(info) => gen3_pool(rom, info, options)?,
         Game::Gen4(info) => gen4::species_pool(rom, info, options).map_err(|e| JsValue::from_str(&e))?,
         Game::Gen5(info) => gen5::species_pool(rom, info, options).map_err(|e| JsValue::from_str(&e))?,
@@ -241,6 +251,7 @@ fn prepare(rom: &[u8], options: &Options) -> Result<(Game, SpeciesPool), JsValue
 
 fn randomize(rom: Vec<u8>, seed: u64, options: &Options, game: Game, pool: &SpeciesPool) -> Result<Vec<u8>, JsValue> {
     match game {
+        Game::Gbc(info) => gbc::randomize(rom, seed, options, info, pool).map_err(|e| JsValue::from_str(&e)),
         Game::Gen3(info) => Ok(randomize_gen3(rom, seed, options, info, pool)),
         Game::Gen4(info) => gen4::randomize(rom, seed, options, info, pool).map_err(|e| JsValue::from_str(&e)),
         Game::Gen5(info) => gen5::randomize(rom, seed, options, info, pool).map_err(|e| JsValue::from_str(&e)),

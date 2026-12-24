@@ -43,7 +43,7 @@ fn dppt(view: NdsView, info: &Gen4RomInfo) -> Result<Vec<Table>, String> {
         let base = member.start;
         if u32_at(rom, base) != 0 {
             // 12 × (u32 level, u32 species) after the grass rate
-            tables.push(Table { kind: Kind::Grass, slots: (0..12).map(|i| slot(base + 8 + i * 8)).collect() });
+            tables.push(Table { banned: None, kind: Kind::Grass, slots: (0..12).map(|i| slot(base + 8 + i * 8)).collect() });
             // swarm, day/night, radar and GBA-slot replacements; unused ones are 0
             let special: Vec<Slot> = (0..20)
                 .map(|i| base + 100 + i * 4 + if i >= 10 { 24 } else { 0 })
@@ -51,7 +51,7 @@ fn dppt(view: NdsView, info: &Gen4RomInfo) -> Result<Vec<Table>, String> {
                 .map(slot)
                 .collect();
             if !special.is_empty() {
-                tables.push(Table { kind: Kind::Special, slots: special });
+                tables.push(Table { banned: None, kind: Kind::Special, slots: special });
             }
         }
         // surfing, an unused set, then old, good and super rod
@@ -59,7 +59,7 @@ fn dppt(view: NdsView, info: &Gen4RomInfo) -> Result<Vec<Table>, String> {
             let start = base + DPPT_SEA_START + set * DPPT_SEA_SET_SIZE;
             if u32_at(rom, start) != 0 {
                 let kind = if set == 0 { Kind::Surfing } else { Kind::Fishing };
-                tables.push(Table { kind, slots: (0..5).map(|j| slot(start + 8 + j * 8)).collect() });
+                tables.push(Table { banned: None, kind, slots: (0..5).map(|j| slot(start + 8 + j * 8)).collect() });
             }
         }
     }
@@ -75,7 +75,7 @@ fn dppt(view: NdsView, info: &Gen4RomInfo) -> Result<Vec<Table>, String> {
                 .map(slot)
                 .collect();
             if !slots.is_empty() {
-                tables.push(Table { kind: Kind::Special, slots });
+                tables.push(Table { banned: None, kind: Kind::Special, slots });
             }
         }
     }
@@ -90,7 +90,7 @@ fn hgss(view: NdsView, info: &Gen4RomInfo) -> Result<Vec<Table>, String> {
     let mut tables = Vec::new();
     let special = |tables: &mut Vec<Table>, slots: Vec<Slot>| {
         if !slots.is_empty() {
-            tables.push(Table { kind: Kind::Special, slots });
+            tables.push(Table { banned: None, kind: Kind::Special, slots });
         }
     };
     for member in view.narc_members(&file(info, "WildPokemon")?)? {
@@ -102,7 +102,7 @@ fn hgss(view: NdsView, info: &Gen4RomInfo) -> Result<Vec<Table>, String> {
         if rates[0] != 0 {
             // morning, day and night species share the levels at 8..20
             for time in 0..3 {
-                tables.push(Table { kind: Kind::Grass, slots: (0..12).map(|i| slot(base + 20 + time * 24 + i * 2)).collect() });
+                tables.push(Table { banned: None, kind: Kind::Grass, slots: (0..12).map(|i| slot(base + 20 + time * 24 + i * 2)).collect() });
             }
         }
         special(&mut tables, used((0..4).map(|i| base + 92 + i * 2).collect())); // Hoenn/Sinnoh radio
@@ -110,7 +110,7 @@ fn hgss(view: NdsView, info: &Gen4RomInfo) -> Result<Vec<Table>, String> {
         for (i, (kind, count)) in HGSS_SEA_SETS.into_iter().enumerate() {
             if rates[i + 1] != 0 {
                 // 4 bytes per slot: min level, max level, u16 species
-                tables.push(Table { kind, slots: (0..count).map(|j| slot(offset + j * 4 + 2)).collect() });
+                tables.push(Table { banned: None, kind, slots: (0..count).map(|j| slot(offset + j * 4 + 2)).collect() });
             }
             offset += count * 4;
         }

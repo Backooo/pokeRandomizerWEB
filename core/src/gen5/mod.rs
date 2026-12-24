@@ -82,7 +82,7 @@ pub fn encounter_tables(view: NdsView, info: &Gen5RomInfo) -> Result<Vec<Table>,
             for (set, (kind, count)) in SLOT_SETS.into_iter().enumerate() {
                 if rom[base + set] != 0 {
                     // 4 bytes per slot: u16 species (and forme), min level, max level
-                    tables.push(Table { kind, slots: (0..count).map(|i| slot(offset + i * 4)).collect() });
+                    tables.push(Table { banned: None, kind, slots: (0..count).map(|i| slot(offset + i * 4)).collect() });
                 }
                 offset += count * 4;
             }
@@ -98,7 +98,7 @@ pub fn encounter_tables(view: NdsView, info: &Gen5RomInfo) -> Result<Vec<Table>,
                     .map(|offset| Slot { offset, width: Width::U16 })
                     .collect();
                 if !slots.is_empty() {
-                    tables.push(Table { kind: Kind::Special, slots });
+                    tables.push(Table { banned: None, kind: Kind::Special, slots });
                 }
             }
         }

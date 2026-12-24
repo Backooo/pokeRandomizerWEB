@@ -14,6 +14,8 @@ pub enum Width {
     U32,
     /// Gen 5: species in the low 11 bits, forme above; writing clears the old forme.
     U16Forme,
+    /// Gen 1 and 2: one byte.
+    U8,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -37,14 +39,24 @@ pub enum Kind {
 pub struct Table {
     pub kind: Kind,
     pub slots: Vec<Slot>,
+    /// A species this table must not get (Gen 1: Marowak in Pokémon Tower, where the game
+    /// treats it as the ghost).
+    pub banned: Option<u16>,
 }
 
 pub fn read_species(rom: &[u8], slot: Slot) -> u16 {
+    if slot.width == Width::U8 {
+        return rom[slot.offset] as u16;
+    }
     let raw = u16::from_le_bytes([rom[slot.offset], rom[slot.offset + 1]]);
     if slot.width == Width::U16Forme { raw & 0x7FF } else { raw }
 }
 
 fn write_species(rom: &mut [u8], slot: Slot, species: u16) {
+    if slot.width == Width::U8 {
+        rom[slot.offset] = species as u8;
+        return;
+    }
     rom[slot.offset..slot.offset + 2].copy_from_slice(&species.to_le_bytes());
     if slot.width == Width::U32 {
         rom[slot.offset + 2..slot.offset + 4].fill(0);
@@ -56,9 +68,15 @@ fn write_species(rom: &mut [u8], slot: Slot, species: u16) {
 /// replacement.
 pub fn randomize_tables(rom: &mut [u8], tables: &[Table], pool: &SpeciesPool, rng: &mut StdRng, unique: bool) {
     if !unique {
-        for slot in tables.iter().flat_map(|t| &t.slots) {
-            let species = pool.pick(read_species(rom, *slot), rng);
-            write_species(rom, *slot, species);
+        for table in tables {
+            for &slot in &table.slots {
+                let original = read_species(rom, slot);
+                let species = match table.banned {
+                    Some(banned) => pool.pick_where(original, rng, |s| s != banned),
+                    None => pool.pick(original, rng),
+                };
+                write_species(rom, slot, species);
+            }
         }
         return;
     }
@@ -75,7 +93,7 @@ pub fn randomize_tables(rom: &mut [u8], tables: &[Table], pool: &SpeciesPool, rn
                     if used.len() >= pool.species().len() {
                         used.clear();
                     }
-                    let r = pool.pick_where(original, rng, |s| !used.contains(&s));
+                    let r = pool.pick_where(original, rng, |s| !used.contains(&s) && Some(s) != table.banned);
                     used.insert(r);
                     replacements.push((original, r));
                     r
@@ -100,9 +118,9 @@ mod tests {
         rom[20..24].copy_from_slice(&1u32.to_le_bytes());
         let slot = |offset, width| Slot { offset, width };
         let tables = vec![
-            Table { kind: Kind::Surfing, slots: vec![slot(20, Width::U32)] },
-            Table { kind: Kind::Grass, slots: (0..3).map(|i| slot(i * 2, Width::U16)).collect() },
-            Table { kind: Kind::Grass, slots: (3..6).map(|i| slot(i * 2, Width::U16)).collect() },
+            Table { banned: None, kind: Kind::Surfing, slots: vec![slot(20, Width::U32)] },
+            Table { banned: None, kind: Kind::Grass, slots: (0..3).map(|i| slot(i * 2, Width::U16)).collect() },
+            Table { banned: None, kind: Kind::Grass, slots: (3..6).map(|i| slot(i * 2, Width::U16)).collect() },
         ];
         (rom, tables)
     }

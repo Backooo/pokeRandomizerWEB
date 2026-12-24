@@ -1,0 +1,342 @@
+//! Gen 1 (Red, Blue, Green, Yellow) and Gen 2 (Gold, Silver, Crystal). Layouts from UPR-FVX
+//! (`Gen1RomHandler`, `Gen2RomHandler`). Species stay in place, so variable-length data
+//! (trainers) never moves.
+
+use std::collections::HashSet;
+
+use rand::{SeedableRng, rngs::StdRng};
+
+use crate::Options;
+use crate::gen3::species_pool::SpeciesPool;
+use crate::rom_registry::gbc::GbcRomInfo;
+use crate::tables::{Kind, Slot, Table, Width, randomize_tables};
+
+const BANK_SIZE: usize = 0x4000;
+/// Largest Game Boy Color cartridge UPR accepts.
+pub const MAX_ROM_SIZE: usize = 0x20_0000;
+const GEN1_LEGENDARIES: [u8; 5] = [144, 145, 146, 150, 151];
+const GEN2_LEGENDARIES: [u8; 11] = [144, 145, 146, 150, 151, 243, 244, 245, 249, 250, 251];
+const MAROWAK: u8 = 105;
+const PIKACHU: u8 = 25;
+/// Pokémon Tower's maps in Gen 1, where a wild Marowak would be the ghost.
+const POKEMON_TOWER_MAPS: std::ops::RangeInclusive<usize> = 0x90..=0x94;
+
+fn slot(offset: usize) -> Slot {
+    Slot { offset, width: Width::U8 }
+}
+
+fn byte(rom: &[u8], offset: usize) -> Result<u8, String> {
+    rom.get(offset).copied().ok_or_else(|| format!("Offset {:#X} is past the end of the ROM.", offset))
+}
+
+/// A 2-byte pointer at `offset`, in the bank that holds `offset` (below 0x4000: bank 0).
+fn read_pointer(rom: &[u8], offset: usize) -> Result<usize, String> {
+    let pointer = u16::from_le_bytes([byte(rom, offset)?, byte(rom, offset + 1)?]) as usize;
+    Ok(if pointer < BANK_SIZE { pointer } else { pointer % BANK_SIZE + offset / BANK_SIZE * BANK_SIZE })
+}
+
+/// The Pokédex number of a Gen 1 internal species index (0 for the MissingNo. gaps).
+fn gen1_dex(rom: &[u8], info: &GbcRomInfo, internal: u16) -> u8 {
+    rom.get(info.pokedex_order + internal as usize - 1).copied().unwrap_or(0)
+}
+
+fn gen1_internal(rom: &[u8], info: &GbcRomInfo, dex: u8) -> Option<u16> {
+    (1..=info.internal_pokemon_count as u16).find(|&i| gen1_dex(rom, info, i) == dex)
+}
+
+/// Gen 1 pools hold internal indices, Gen 2 pools Pokédex numbers.
+pub fn species_pool(rom: &[u8], info: &GbcRomInfo, options: &Options) -> Result<SpeciesPool, String> {
+    let (ids, dex): (Vec<u16>, Box<dyn Fn(u16) -> u8>) = if info.generation == 1 {
+        ((1..=info.internal_pokemon_count as u16).collect(), Box::new(|i| gen1_dex(rom, info, i)))
+    } else {
+        ((1..=251).collect(), Box::new(|i| i as u8))
+    };
+    let legendaries: &[u8] = if info.generation == 1 { &GEN1_LEGENDARIES } else { &GEN2_LEGENDARIES };
+    let max_dex = if info.generation == 1 { 151 } else { 251 };
+    let species: Vec<u16> = ids
+        .iter()
+        .copied()
+        .filter(|&id| (1..=max_dex).contains(&dex(id)) && !(options.ban_legendaries && legendaries.contains(&dex(id))))
+        .collect();
+    let totals = if options.similar_strength {
+        let mut totals = vec![0u16; *ids.last().unwrap_or(&0) as usize + 1];
+        for &id in &ids {
+            let d = dex(id) as usize;
+            if !(1..=max_dex as usize).contains(&d) {
+                continue;
+            }
+            // Gen 1: HP, Attack, Defense, Speed, Special; Gen 2 adds Sp. Def; byte 0 is the dex number
+            let (entry, stat_count) = match (info.generation, info.mew_stats) {
+                (1, Some(mew)) if d == 151 => (mew, 5),
+                (1, _) => (info.stats + (d - 1) * 0x1C, 5),
+                _ => (info.stats + (d - 1) * 0x20, 6),
+            };
+            let stats = rom.get(entry + 1..entry + 1 + stat_count).ok_or("The base stats table is outside the ROM.")?;
+            totals[id as usize] = stats.iter().map(|&s| s as u16).sum();
+        }
+        Some(totals)
+    } else {
+        None
+    };
+    let legendary_ids = options
+        .legendaries_stay_legendary
+        .then(|| ids.iter().copied().filter(|&id| legendaries.contains(&dex(id))).collect());
+    Ok(SpeciesPool::new(species, totals, legendary_ids))
+}
+
+fn gen1_tables(rom: &[u8], info: &GbcRomInfo) -> Result<Vec<Table>, String> {
+    let marowak = gen1_internal(rom, info, MAROWAK);
+    let mut tables = Vec::new();
+    let mut seen = HashSet::new();
+    // one pointer per map, ended by 0xFFFF; maps may share a table
+    let (mut entry, mut map) = (info.wild, 0);
+    while (byte(rom, entry)?, byte(rom, entry + 1)?) != (0xFF, 0xFF) {
+        let mut offset = read_pointer(rom, entry)?;
+        if seen.insert(offset) {
+            let banned = if POKEMON_TOWER_MAPS.contains(&map) { marowak } else { None };
+            // grass, then water: a rate byte, then 10 × (level, species) if the rate isn't 0
+            for kind in [Kind::Grass, Kind::Surfing] {
+                let rate = byte(rom, offset)?;
+                offset += 1;
+                if rate > 0 {
+                    tables.push(Table { kind, slots: (0..10).map(|i| slot(offset + i * 2 + 1)).collect(), banned });
+                    offset += 20;
+                }
+            }
+        }
+        entry += 2;
+        map += 1;
+    }
+    // fishing never gets the ghost's species either (UPR's rule)
+    let fishing = |slots: Vec<Slot>| Table { kind: Kind::Fishing, slots, banned: marowak };
+    tables.push(fishing(vec![slot(info.old_rod + 1)]));
+    tables.push(fishing(vec![slot(info.good_rod + 1), slot(info.good_rod + 3)]));
+    let mut pos = info.super_rod;
+    let mut seen_areas = HashSet::new();
+    while byte(rom, pos)? != 0xFF {
+        pos += 1; // map
+        if info.is_yellow {
+            // 4 × (species, level) right here
+            tables.push(fishing((0..4).map(|i| slot(pos + i * 2)).collect()));
+            pos += 8;
+        } else {
+            let area = read_pointer(rom, pos)?;
+            pos += 2;
+            if seen_areas.insert(area) {
+                let count = byte(rom, area)? as usize;
+                tables.push(fishing((0..count).map(|i| slot(area + 1 + i * 2 + 1)).collect()));
+            }
+        }
+    }
+    Ok(tables)
+}
+
+fn gen2_tables(rom: &[u8], info: &GbcRomInfo) -> Result<Vec<Table>, String> {
+    let mut tables = Vec::new();
+    let table = |kind, slots: Vec<Slot>| Table { kind, slots, banned: None };
+    // Johto, Kanto and special maps: grass list then water list each, every list ended by 0xFF
+    let mut pos = info.wild;
+    for _ in 0..3 {
+        while byte(rom, pos)? != 0xFF {
+            // map group, map number, 3 rates, then morning/day/night 7 × (level, species)
+            for time in 0..3 {
+                tables.push(table(Kind::Grass, (0..7).map(|i| slot(pos + 5 + time * 14 + i * 2 + 1)).collect()));
+            }
+            pos += 47;
+        }
+        pos += 1;
+        while byte(rom, pos)? != 0xFF {
+            tables.push(table(Kind::Surfing, (0..3).map(|i| slot(pos + 3 + i * 2 + 1)).collect()));
+            pos += 9;
+        }
+        pos += 1;
+    }
+    // 12 fishing groups × 11 × (?, species, level); species 0 marks a time-of-day slot;
+    // then 11 time-of-day groups × 4 × (species, level)
+    let time_of_day = info.fishing + 12 * 11 * 3;
+    byte(rom, time_of_day + 11 * 8 - 1)?;
+    for group in 0..12 {
+        let species = (0..11).map(|i| info.fishing + (group * 11 + i) * 3 + 1).filter(|&o| rom[o] != 0);
+        tables.push(table(Kind::Fishing, species.map(slot).collect()));
+    }
+    for group in 0..11 {
+        tables.push(table(Kind::Fishing, (0..4).map(|i| slot(time_of_day + group * 8 + i * 2)).collect()));
+    }
+    let mut pos = info.headbutt;
+    for _ in 0..info.headbutt_areas {
+        let mut slots = Vec::new();
+        while byte(rom, pos)? != 0xFF {
+            slots.push(slot(pos + 1)); // (?, species, level)
+            pos += 3;
+        }
+        pos += 1;
+        tables.push(table(Kind::Special, slots));
+    }
+    let mut pos = info.bug_contest;
+    let mut slots = Vec::new();
+    while byte(rom, pos)? != 0xFF {
+        slots.push(slot(pos + 1)); // (?, species, min level, max level)
+        pos += 4;
+    }
+    tables.push(table(Kind::Special, slots));
+    tables.retain(|t| !t.slots.is_empty());
+    Ok(tables)
+}
+
+/// Every trainer's species byte, in table order.
+fn trainer_species(rom: &[u8], info: &GbcRomInfo) -> Result<Vec<usize>, String> {
+    let mut fields = Vec::new();
+    for (class, &count) in info.trainers_per_class.iter().enumerate() {
+        if count == 0 {
+            continue;
+        }
+        let mut pos = read_pointer(rom, info.trainer_table + class * 2)?;
+        for _ in 0..count {
+            if info.generation == 1 {
+                // a level for the whole team then species, or 0xFF then (level, species); ends with 0
+                let fixed_level = byte(rom, pos)? != 0xFF;
+                pos += 1;
+                while byte(rom, pos)? != 0 {
+                    fields.push(if fixed_level { pos } else { pos + 1 });
+                    pos += if fixed_level { 1 } else { 2 };
+                }
+                pos += 1;
+            } else {
+                // name ended by 0x50, kind (2: items, 1: moves), (level, species, …) entries, 0xFF
+                while byte(rom, pos)? != 0x50 {
+                    pos += 1;
+                }
+                let kind = byte(rom, pos + 1)?;
+                pos += 2;
+                while byte(rom, pos)? != 0xFF {
+                    fields.push(pos + 1);
+                    pos += 2 + if kind & 2 != 0 { 1 } else { 0 } + if kind & 1 != 0 { 4 } else { 0 };
+                }
+                pos += 1;
+            }
+        }
+    }
+    Ok(fields)
+}
+
+/// The header's global checksum: the sum of every byte except the two that hold it.
+fn fix_global_checksum(rom: &mut [u8]) {
+    let sum = rom.iter().enumerate().filter(|(i, _)| *i != 0x14E && *i != 0x14F).fold(0u16, |s, (_, &b)| s.wrapping_add(b as u16));
+    rom[0x14E..0x150].copy_from_slice(&sum.to_be_bytes());
+}
+
+pub fn randomize(mut rom: Vec<u8>, seed: u64, options: &Options, info: &GbcRomInfo, pool: &SpeciesPool) -> Result<Vec<u8>, String> {
+    let mut rng = StdRng::seed_from_u64(seed);
+    let pick_byte = |rom: &[u8], offset: usize, rng: &mut StdRng| -> Result<u8, String> { Ok(pool.pick(byte(rom, offset)? as u16, rng) as u8) };
+    if options.randomize_wild_pokemon {
+        let tables = if info.generation == 1 { gen1_tables(&rom, info)? } else { gen2_tables(&rom, info)? };
+        randomize_tables(&mut rom, &tables, pool, &mut rng, options.unique_wild_pokemon);
+    }
+    if options.randomize_starter {
+        // Yellow's only real starter is Pikachu; the rival's Eevee is trainer data
+        let starters = if info.is_yellow { &info.starters[..1] } else { &info.starters[..] };
+        for offsets in starters.iter().filter(|o| !o.is_empty()) {
+            let species = pick_byte(&rom, offsets[0], &mut rng)?;
+            for &offset in offsets {
+                rom[offset] = species;
+            }
+            if let Some(check) = info.pikachu_happiness_check {
+                // without a Pikachu the Bulbasaur gift can never happen; UPR nops the check
+                if gen1_dex(&rom, info, species as u16) != PIKACHU {
+                    rom[check..check + 2].fill(0x00);
+                }
+            }
+        }
+    }
+    if options.randomize_static_encounters {
+        for offsets in &info.statics {
+            let species = pick_byte(&rom, offsets[0], &mut rng)?;
+            for &offset in offsets {
+                rom[offset] = species;
+            }
+        }
+        if let Some(fleeing) = info.fleeing_data {
+            // Gen 2 lists species that always flee; a randomized static could be one of them
+            for list in [0, 0xE, 0x17] {
+                rom[fleeing + list] = 0xFF;
+            }
+        }
+    }
+    if options.randomize_trainer_battles {
+        for field in trainer_species(&rom, info)? {
+            rom[field] = pick_byte(&rom, field, &mut rng)?;
+        }
+    }
+    fix_global_checksum(&mut rom);
+    Ok(rom)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pointers_resolve_inside_the_bank_that_holds_them() {
+        let mut rom = vec![0u8; 0x10000];
+        rom[0x8000..0x8002].copy_from_slice(&0x4123u16.to_le_bytes()); // in bank 2
+        rom[0x0100..0x0102].copy_from_slice(&0x0200u16.to_le_bytes()); // bank 0 pointer
+        assert_eq!(read_pointer(&rom, 0x8000).unwrap(), 0x8123);
+        assert_eq!(read_pointer(&rom, 0x0100).unwrap(), 0x0200);
+    }
+
+    #[test]
+    fn the_global_checksum_skips_its_own_bytes() {
+        let mut rom = vec![1u8; 0x200];
+        fix_global_checksum(&mut rom);
+        assert_eq!(u16::from_be_bytes([rom[0x14E], rom[0x14F]]), 0x200 - 2);
+    }
+
+    #[test]
+    fn gen1_trainers_of_both_formats_list_only_species_bytes() {
+        let info = crate::rom_registry::gbc::lookup_rom(&{
+            let mut header = vec![0u8; 0x150];
+            header[0x134..0x134 + 11].copy_from_slice(b"POKEMON RED");
+            header[0x14A] = 1;
+            header
+        })
+        .unwrap();
+        let mut rom = vec![0u8; 0x80000];
+        let table = info.trainer_table;
+        // class 0 points to 0x39E00 in the table's bank: a fixed-level and a per-level trainer
+        let data = 0x39E00;
+        rom[table..table + 2].copy_from_slice(&((data % BANK_SIZE + BANK_SIZE) as u16).to_le_bytes());
+        rom[data..data + 9].copy_from_slice(&[12, 0x24, 0x25, 0, 0xFF, 10, 0x30, 11, 0x31]);
+        rom[data + 9] = 0;
+        let one_class = GbcRomInfo { trainers_per_class: vec![2], ..info.clone() };
+        assert_eq!(trainer_species(&rom, &one_class).unwrap(), vec![data + 1, data + 2, data + 6, data + 8]);
+    }
+
+    #[test]
+    fn gen2_wild_lists_walk_all_six_groups_and_skip_time_of_day_fishing_slots() {
+        let mut info = crate::rom_registry::gbc::lookup_rom(&{
+            let mut header = vec![0u8; 0x150];
+            header[0x13F..0x143].copy_from_slice(b"BYTE");
+            header[0x14A] = 1;
+            header
+        })
+        .unwrap()
+        .clone();
+        let mut rom = vec![0xFFu8; 0x2000];
+        // one Johto grass map, then every other list empty
+        info.wild = 0x100;
+        rom[0x100..0x100 + 47].fill(5);
+        info.fishing = 0x400;
+        rom[0x400..0x400 + 12 * 33].fill(7);
+        rom[0x400 + 1] = 0; // first fishing slot is a time-of-day reference
+        info.headbutt = 0x700;
+        info.headbutt_areas = 1;
+        info.bug_contest = 0x710;
+        let tables = gen2_tables(&rom, &info).unwrap();
+        let grass: Vec<&Table> = tables.iter().filter(|t| t.kind == Kind::Grass).collect();
+        assert_eq!(grass.len(), 3, "morning, day, night");
+        assert_eq!(grass[1].slots[0].offset, 0x100 + 5 + 14 + 1);
+        let fishing: Vec<&Table> = tables.iter().filter(|t| t.kind == Kind::Fishing).collect();
+        assert_eq!(fishing.len(), 12 + 11);
+        assert_eq!(fishing[0].slots.len(), 10, "the time-of-day reference slot is skipped");
+    }
+}

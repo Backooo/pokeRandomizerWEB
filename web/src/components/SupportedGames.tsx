@@ -1,6 +1,8 @@
 import "./SupportedGames.css";
 
 const GENERATIONS = [
+  { gen: "Gen I", games: "Red · Blue · Green · Yellow (untested)", ready: true },
+  { gen: "Gen II", games: "Gold · Silver · Crystal (untested)", ready: true },
   { gen: "Gen III", games: "Ruby · Sapphire · Emerald · FireRed · LeafGreen", ready: true },
   { gen: "Gen IV", games: "Diamond · Pearl · Platinum · HeartGold · SoulSilver (untested)", ready: true },
   { gen: "Gen V", games: "Black · White · Black 2 · White 2 (untested)", ready: true },

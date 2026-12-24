@@ -28,11 +28,12 @@ is no server. An open-source release is planned.
   **Nuzlocke-specific tooling** (see section 7).
 - **Platforms:** GBA and DS games (Gen 3–5) first. GBC (Gen 1–2) comes last, but belongs in
   the finished product. 3DS (Gen 6–7) is undecided.
-- **Current ROM scope:** Gen 3 (all 45 official releases), Gen 4 (all 42 sections of
+- **Current ROM scope:** Gen 1 and 2 (all 20 + 24 sections of `gen1/gen2_offsets.ini`),
+  Gen 3 (all 45 official releases), Gen 4 (all 42 sections of
   `gen4_offsets.ini`: Diamond, Pearl, Platinum, HeartGold, SoulSilver) and Gen 5 (all 28 of
   `gen5_offsets.ini`: Black, White, Black 2, White 2). Gen 4 and 5 are built from UPR-FVX's
-  layouts and tested on synthetic ROM images only; no DS ROM was available. The remaining
-  gaps are in section 7.
+  layouts and tested on synthetic ROM images only; no DS ROM was available. The same goes for
+  Gen 1 and 2. The remaining gaps are in section 7.
 
 ## 2. Hard constraints
 
@@ -51,7 +52,9 @@ is no server. An open-source release is planned.
 core/                           Rust crate (cdylib + rlib): wasm-bindgen, crc32fast, rand
   src/lib.rs                    WASM boundary: Options, randomize_rom, randomize_rom_batch,
                                 rom_info; test ROM helper
-  src/tables.rs                 encounter tables as species-field positions (DS generations)
+  src/tables.rs                 encounter tables as species-field positions (GBC and DS)
+  src/gbc/                      Gen 1 and 2 randomizers
+  src/rom_registry/gbc.rs       GbcRomInfo from gen1/gen2_offsets.ini, header-based lookup
   src/nds/                      DS ROMs: header CRC, FNT/FAT, NARC members, overlays, ARM9, BLZ
   src/gen4/                     Gen 4 randomizers (encounters.rs: DPPt/HGSS wild layouts)
   src/gen5/                     Gen 5 randomizers
@@ -301,6 +304,41 @@ starters or statics are on; Rare Candies) → return the ROM.
 - **Statics:** `StaticPokemon{}` and `StaticPokemonFakeBall{}` species (u16) in `Scripts`;
   `Forme=[...]` reset to 0.
 
+## 5d. Gen 1 and 2 knowledge (from UPR-FVX `Gen1/Gen2RomHandler`; unverified on ROMs)
+
+- **Detection:** Gen 1 by the title at `0x134`, Gen 2 by the 4-letter code at `0x13F`; plus
+  version `0x14C` and non-Japanese flag `0x14A`. Several Gen 1 languages share title and
+  version and differ only in `CRCInHeader` (the big-endian global checksum at `0x14E`): a
+  section with a matching value wins, else the one without. The Gen 2 ini is not UTF-8
+  (Japanese text), so it is read with `from_utf8_lossy`.
+- **Pointers:** 2 bytes, bank-relative, resolved in the bank that holds the pointer
+  (`< 0x4000` = bank 0).
+- **Species:** Gen 1 bytes are internal indices; `PokedexOrder` gives one dex byte per index
+  (0 = MissingNo.). Base stats by dex, 0x1C bytes, HP/Atk/Def/Spe/Special at 1..6 (Red/Blue: Mew
+  at `MewStatsOffset`). Gen 2 bytes are dex numbers; base stats 0x20 bytes, 6 stats at 1..7.
+- **Gen 1 wild:** per-map pointer table ended by `FF FF` (maps can share a table): grass rate,
+  10 × (level, species) if not 0, then water the same way. Old rod species at `+1`, good rod at
+  `+1`/`+3`; super rod: Red/Blue `[map][pointer]` → count, (level, species)×count; Yellow
+  `[map][(species, level)×4]`; both end at map `0xFF`. Marowak is banned from Pokémon Tower
+  (maps `0x90..0x94`) and fishing, where a wild Marowak would be treated as the ghost.
+- **Gen 2 wild:** Johto, Kanto, special: grass list (47 bytes per map: group, number, 3 rates,
+  morning/day/night 7 × (level, species)) ended by `0xFF`, then water (9 bytes, 3 slots) ended
+  by `0xFF`. Fishing: 12 × 11 × (?, species, level), species 0 = time-of-day reference; then 11 ×
+  4 × (species, level). Headbutt: `HeadbuttTableSize` lists of (?, species, level) ended by
+  `0xFF`; Bug Contest: (?, species, min, max) ended by `0xFF`.
+- **Starters:** every `StarterOffsetsN` offset gets the species byte. Yellow randomizes only
+  Pikachu (the rival's Eevee lives in trainer data) and nops `PikachuHappinessCheckOffset`
+  when the starter isn't Pikachu, as UPR does, so the Bulbasaur gift stays possible.
+- **Trainers:** per-class pointers (`TrainerDataClassCounts` trainers each, back to back).
+  Gen 1: level then species list, or `0xFF` then (level, species); ends with `0`. Gen 2: name
+  ended by `0x50`, kind (2 items, 1 moves), (level, species, [item], [4 moves]) ended by `0xFF`.
+- **Statics:** species bytes at every `StaticPokemon{}` offset. Not touched: Gen 2 Game
+  Corner prizes (the prize menu shows the name from the ROM), Crystal's Odd Egg (needs
+  movesets), Gen 1's ghost Marowak. Gen 2 statics clear the three always-flee lists at
+  `FleeingDataOffset` (`+0`, `+0xE`, `+0x17`), as UPR does.
+- The global checksum at `0x14E` is recomputed after randomizing (UPR doesn't; real hardware
+  ignores it, some emulators warn).
+
 ## 6. Status
 
 Done:
@@ -318,6 +356,8 @@ Done:
   ZIP, optionally with a copy of a start save per ROM (made before the starter choice, so
   "Continue" starts the next run).
 - Mew and Deoxys obey in Emerald/FRLG when they can come from randomization.
+- Gen 1/2: wild encounters (incl. fishing, Gen 2 headbutt and Bug Contest), starters,
+  statics, trainers; all rules; batch, BPS, start save.
 - Gen 4: wild encounters (incl. HGSS headbutt/Bug Contest, DPPt honey trees/Trophy
   Garden/Great Marsh/Feebas), starters, statics, trainers; all rules; batch, BPS, start save.
 - Gen 5: wild encounters (all seasons, B2W2 Hidden Hollows), starters (+ cries), statics (incl.
@@ -356,7 +396,9 @@ A feature is only done when it works on every supported version, or the gap is l
 4. **Gen 5 gaps:** test on real ROMs first. Missing like Gen 4: spoiler log (Gen 5 text
    encryption), Rare Candies, save tools, selection-screen sprites, roamers; B2W2 Habitat List
    (UPR doesn't write it either).
-5. **Gen 1 and Gen 2 (GBC)**, with every feature above.
+5. **Gen 1/2 gaps:** test on real ROMs first. Missing like the DS games: spoiler log, Rare
+   Candies, save tools; starter text ("So! You want CHARMANDER?") and the starter Pokédex
+   patch; Gen 2 Game Corner prizes and Crystal's Odd Egg stay vanilla.
 
 Manual verification trick: in mGBA's memory viewer, a file offset `X` appears at address
 `0x08000000 + X`; the words are shown byte-reversed (little-endian).

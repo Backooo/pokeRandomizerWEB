@@ -25,6 +25,9 @@ pub struct Gen4RomInfo {
     /// Diamond/Pearl/Platinum only; HeartGold/SoulSilver keep their starters in the ARM9.
     pub starter_offset: Option<usize>,
     pub statics: Vec<DsStatic>,
+    /// DPPt: the bytes before the selection screen's graphics code and its inner function.
+    pub starter_graphics_prefix: Vec<u8>,
+    pub starter_graphics_prefix_inner: Vec<u8>,
     /// Members of the `ExtraEncounters` NARC that are honey trees (Diamond/Pearl/Platinum).
     pub honey_trees: Vec<usize>,
     pub roamers: Vec<DsRoamer>,
@@ -67,6 +70,8 @@ fn parse_rom_info(section: &str, content: &str) -> Option<Gen4RomInfo> {
         starter_offset: parse_field(content, "StarterPokemonOffset").map(|o| crate::ini::parse_hex_u32(o) as usize),
         statics: ds_statics(content, &["StaticPokemon{}=", "StaticPokemonGameCorner{}="]),
         honey_trees,
+        starter_graphics_prefix: parse_field(content, "StarterPokemonGraphicsPrefix").map(hex_bytes).unwrap_or_default(),
+        starter_graphics_prefix_inner: parse_field(content, "StarterPokemonGraphicsPrefixInner").map(hex_bytes).unwrap_or_default(),
         roamers: ds_roamers(content),
         roamer_function: ini_number(content, "RoamingPokemonFunctionStartOffset"),
         roamer_patch: match parse_field(content, "NewRoamerSubroutineTweak") {

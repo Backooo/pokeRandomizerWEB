@@ -3,6 +3,7 @@
 
 pub mod encounters;
 pub mod roamers;
+mod starter_scripts;
 
 use rand::{SeedableRng, rngs::StdRng};
 
@@ -36,10 +37,11 @@ pub fn randomize(rom: Vec<u8>, seed: u64, options: &Options, info: &Gen4RomInfo,
         randomize_tables(&mut nds.bytes, &tables, pool, &mut rng, options.unique_wild_pokemon);
     }
     if options.randomize_starter {
-        match info.starter_offset {
-            Some(offset) => randomize_overlay_starters(&mut nds, info.starter_overlay, offset, pool, &mut rng)?,
+        let starters = match info.starter_offset {
+            Some(offset) => randomize_overlay_starters(&mut nds, info, offset, pool, &mut rng)?,
             None => randomize_hgss_starters(&mut nds, info.starter_overlay, pool, &mut rng)?,
-        }
+        };
+        starter_scripts::patch_rival_scripts(&mut nds, info, starters)?;
     }
     if options.randomize_static_encounters {
         randomize_statics(&mut nds, info.file("Scripts")?, &info.statics, pool, &mut rng)?;
@@ -54,22 +56,26 @@ pub fn randomize(rom: Vec<u8>, seed: u64, options: &Options, info: &Gen4RomInfo,
     Ok(nds.bytes)
 }
 
-/// DPPt: three species, 4 bytes apart, in the starter overlay.
-fn randomize_overlay_starters(nds: &mut NdsRom, overlay: u32, offset: usize, pool: &SpeciesPool, rng: &mut StdRng) -> Result<(), String> {
+/// DPPt: three species, 4 bytes apart, in the starter overlay, which also draws them.
+fn randomize_overlay_starters(nds: &mut NdsRom, info: &Gen4RomInfo, offset: usize, pool: &SpeciesPool, rng: &mut StdRng) -> Result<[u16; 3], String> {
+    let overlay = info.starter_overlay;
     let mut data = nds.view().overlay(overlay)?;
     if data.len() < offset + 10 {
         return Err(format!("Overlay {} is too short for the starters.", overlay));
     }
-    for i in 0..3 {
+    let mut starters = [0u16; 3];
+    for (i, starter) in starters.iter_mut().enumerate() {
         let position = offset + i * 4;
-        let species = pool.pick(read_u16(&data, position), rng);
-        write_u16(&mut data, position, species);
+        *starter = pool.pick(read_u16(&data, position), rng);
+        write_u16(&mut data, position, *starter);
     }
-    nds.write_overlay(overlay, &data)
+    starter_scripts::patch_starter_graphics(&mut data, info, starters);
+    nds.write_overlay(overlay, &data)?;
+    Ok(starters)
 }
 
 /// HGSS: three species, 4 bytes apart, in the ARM9; the overlay only plays their cries.
-fn randomize_hgss_starters(nds: &mut NdsRom, cries_overlay: u32, pool: &SpeciesPool, rng: &mut StdRng) -> Result<(), String> {
+fn randomize_hgss_starters(nds: &mut NdsRom, cries_overlay: u32, pool: &SpeciesPool, rng: &mut StdRng) -> Result<[u16; 3], String> {
     let (mut arm9, raw_prefix) = nds.view().arm9()?;
     let table = find_unique(&arm9, &HGSS_STARTER_SUFFIX)
         .and_then(|found| found.checked_sub(13))
@@ -90,7 +96,7 @@ fn randomize_hgss_starters(nds: &mut NdsRom, cries_overlay: u32, pool: &SpeciesP
             nds.write_overlay(cries_overlay, &overlay)?;
         }
     }
-    Ok(())
+    Ok(starters)
 }
 
 /// `trpoke` holds each trainer's team back to back: difficulty, ability/gender, `u16` level,
@@ -171,7 +177,7 @@ mod tests {
     fn platinum_starters_land_in_the_overlay_which_is_then_stored_plain() {
         let (mut rom, info) = platinum_rom();
         let pool = SpeciesPool::uniform(vec![1]);
-        randomize_overlay_starters(&mut rom, info.starter_overlay, info.starter_offset.unwrap(), &pool, &mut StdRng::seed_from_u64(1)).unwrap();
+        randomize_overlay_starters(&mut rom, info, info.starter_offset.unwrap(), &pool, &mut StdRng::seed_from_u64(1)).unwrap();
         let overlay = rom.view().overlay(info.starter_overlay).unwrap();
         for i in 0..3 {
             assert_eq!(read_u16(&overlay, 0x1BC0 + i * 4), 1);

@@ -3,6 +3,7 @@ use rand::{SeedableRng, rngs::StdRng};
 use wasm_bindgen::prelude::*;
 
 mod bps;
+mod bytes;
 mod gbc;
 mod gen3;
 mod gen4;
@@ -10,6 +11,7 @@ mod gen5;
 mod ini;
 mod nds;
 mod rom_registry;
+mod species_pool;
 mod tables;
 mod zip;
 
@@ -17,6 +19,7 @@ use rom_registry::gbc::GbcRomInfo;
 use rom_registry::gen4::Gen4RomInfo;
 use rom_registry::gen5::Gen5RomInfo;
 use rom_registry::{RomInfo, lookup_rom};
+use species_pool::SpeciesPool;
 use zip::ZipWriter;
 
 use crate::gen3::{
@@ -24,12 +27,12 @@ use crate::gen3::{
     obedience::{patch_frlg_kanto_dex_evolutions, patch_mew_deoxys_obedience},
     read_legendary_ids, read_valid_species,
     save::Save,
-    species_pool::{SpeciesPool, find_base_stats_table, read_base_stat_totals},
+    base_stats::{find_base_stats_table, read_base_stat_totals},
     spoiler_log::spoiler_log,
     starters::{randomize_frlg_starters, randomize_starters},
     static_encounters::randomize_static_encounters,
     trainer_battles::{randomize_all_trainer_battles, randomize_mossdeep_steven},
-    wild_encounters::{randomize_all_encounters, randomize_all_encounters_unique},
+    wild_encounters::encounter_tables,
 };
 
 #[cfg(test)]
@@ -81,6 +84,12 @@ impl Options {
     }
 }
 
+impl Default for Options {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl Options {
     /// The chosen options in a few words, for the spoiler log's title.
     fn summary(&self) -> String {
@@ -112,10 +121,10 @@ enum Game {
 impl Game {
     /// GB/GBC and DS ROMs by their headers, GBA ROMs by CRC32.
     fn detect(rom: &[u8]) -> Option<Game> {
-        if rom.len() <= gbc::MAX_ROM_SIZE {
-            if let Some(info) = rom_registry::gbc::lookup_rom(rom) {
-                return Some(Game::Gbc(info));
-            }
+        if rom.len() <= gbc::MAX_ROM_SIZE
+            && let Some(info) = rom_registry::gbc::lookup_rom(rom)
+        {
+            return Some(Game::Gbc(info));
         }
         if nds::is_nds(rom) {
             let view = nds::NdsView { bytes: rom };
@@ -208,8 +217,9 @@ impl RomBatch {
 }
 
 /// What a Gen 3 save holds, for the save tools on the page.
-#[wasm_bindgen(getter_with_clone)]
+#[wasm_bindgen]
 pub struct SaveSummary {
+    #[wasm_bindgen(getter_with_clone)]
     pub game: String,
     pub money: u32,
     pub party: u32,
@@ -281,8 +291,8 @@ fn gen3_pool(rom: &[u8], rom_info: &RomInfo, options: &Options) -> Result<Specie
 fn randomize_gen3(mut rom: Vec<u8>, seed: u64, options: &Options, rom_info: &RomInfo, pool: &SpeciesPool) -> Vec<u8> {
     let mut rng = StdRng::seed_from_u64(seed);
     if options.randomize_wild_pokemon {
-        let randomize = if options.unique_wild_pokemon { randomize_all_encounters_unique } else { randomize_all_encounters };
-        randomize(&mut rom, rom_info.wild_pokemon_table_offset as usize, pool, &mut rng);
+        let tables = encounter_tables(&rom, rom_info.wild_pokemon_table_offset as usize);
+        tables::randomize_tables(&mut rom, &tables, pool, &mut rng, options.unique_wild_pokemon);
     }
     if options.randomize_starter {
         let randomize = if rom_info.is_frlg { randomize_frlg_starters } else { randomize_starters };
@@ -332,9 +342,13 @@ mod tests {
     #[ignore = "requires a local Emerald (U) ROM file that is not checked into the repo"]
     fn known_seeds_keep_their_output() {
         let rom = read_test_rom(EMERALD_U);
-        for (seed, expected) in [(1u64, 0xA122EEF2u32), (42, 0x96DF33AB), (1234567, 0x7C7DE964)] {
+        // the last seed also pins the pool rules: unique wild Pokémon, similar strength, legendary swaps
+        for (seed, rules, expected) in [(1u64, false, 0xA122EEF2u32), (42, false, 0x96DF33AB), (1234567, false, 0x7C7DE964), (7, true, 0x6C7C1EF7)] {
             let mut options = Options::new();
             options.rare_candies_in_pc = true;
+            options.unique_wild_pokemon = rules;
+            options.similar_strength = rules;
+            options.legendaries_stay_legendary = rules;
             let output = hash(&randomize_rom(rom.clone(), seed, options).unwrap());
             assert_eq!(output, expected, "seed {} now gives {:08X}", seed, output);
         }
@@ -412,7 +426,7 @@ mod tests {
         let info = lookup_rom(hash(&rom)).unwrap();
         let names = crate::gen3::text::decode;
         let species_table = 0x3185C8; // Emerald (U)
-        let starter = crate::gen3::read_u16(randomized, info.starter_pokemon_offset as usize);
+        let starter = crate::bytes::read_u16(randomized, info.starter_pokemon_offset as usize);
         let starter_name = names(randomized, species_table + starter as usize * 11, 11, false);
         assert!(log.contains(&format!("STARTERS\n  {}, ", starter_name)), "log must show the randomized starter");
     }
@@ -460,7 +474,8 @@ mod tests {
         let entry_size = info.trainer_entry_size as usize;
         let trainer_count = info.trainer_count as usize;
 
-        randomize_all_encounters(&mut rom, wild_offset, &forced, &mut rng);
+        let wild_tables = encounter_tables(&rom, wild_offset);
+        tables::randomize_tables(&mut rom, &wild_tables, &forced, &mut rng, false);
         randomize_starters(&mut rom, starter_offset, &forced, &mut rng);
         randomize_static_encounters(&mut rom, &info.static_encounters, &forced, &mut rng);
         randomize_all_trainer_battles(

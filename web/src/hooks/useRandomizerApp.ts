@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useReducer, useRef } from "react";
-import { detectRom, maxRomCount, randomizeBatch, randomizeRom } from "../lib/wasm";
+import { detectRom, maxRomCount, randomizeBatch, randomizeRom, type StartSave } from "../lib/wasm";
 import type { RandomizeOptions } from "../lib/wasm";
 
 export type Phase = "idle" | "reading" | "ready" | "randomizing" | "done" | "error";
@@ -39,7 +39,7 @@ type Action =
 
 const MAX_SEED_DIGITS = 19; // safely inside u64::MAX (20 digits) for any 19-digit value
 const MAX_ROM_BYTES = 512 * 1024 * 1024; // the largest DS cartridge; GBA ones stop at 32 MB
-// Gen 3 saves are 128 KB; emulators such as mGBA append a few bytes of clock data
+// Gen 3 saves are 128 KB, DS saves 512 KB; emulators such as mGBA append a few bytes of clock data
 const MAX_SAVE_BYTES = 1024 * 1024;
 
 // mirrors Options::new() on the Rust side
@@ -143,7 +143,7 @@ function describeError(err: unknown): string {
 export function useRandomizerApp() {
   const [state, dispatch] = useReducer(reducer, undefined, freshState);
   const romBytesRef = useRef<Uint8Array | null>(null);
-  const saveBytesRef = useRef<Uint8Array | null>(null);
+  const saveRef = useRef<StartSave | null>(null);
   const baseFileNameRef = useRef<string>("rom");
   const extensionRef = useRef<string>("gba");
   const lastUrlRef = useRef<string | null>(null);
@@ -160,7 +160,7 @@ export function useRandomizerApp() {
   const loadFile = useCallback(
     async (file: File) => {
       revokeLastUrl();
-      saveBytesRef.current = null; // a save belongs to one game version
+      saveRef.current = null; // a save belongs to one game version
       dispatch({ type: "FILE_READ_START", fileName: file.name });
       baseFileNameRef.current = file.name.replace(/\.[^./]+$/, "") || "rom";
       extensionRef.current = /\.(gb|gbc|gba|nds)$/i.exec(file.name)?.[1].toLowerCase() ?? "gba";
@@ -205,7 +205,7 @@ export function useRandomizerApp() {
       try {
         const base = baseFileNameRef.current;
         const extension = extensionRef.current;
-        const save = saveBytesRef.current;
+        const save = saveRef.current;
         const firstSeed = BigInt(seedStr);
         const lastSeed = (firstSeed + BigInt(count - 1)).toString();
         // one plain ROM is a single file; several files (ROMs, saves, logs, patches) need a ZIP
@@ -259,17 +259,19 @@ export function useRandomizerApp() {
 
   // `null` removes the start save
   const loadSave = useCallback(async (file: File | null) => {
-    saveBytesRef.current = null;
+    saveRef.current = null;
     if (!file) {
       dispatch({ type: "SAVE_CHANGED", fileName: null });
       return;
     }
     if (file.size > MAX_SAVE_BYTES) {
-      dispatch({ type: "SAVE_FAILED", message: "This file is too big to be a Gen 3 save (max 256 KB)." });
+      dispatch({ type: "SAVE_FAILED", message: `This file is too big to be a save (max ${MAX_SAVE_BYTES / 1024 / 1024} MB).` });
       return;
     }
     try {
-      saveBytesRef.current = new Uint8Array(await file.arrayBuffer());
+      // emulators look for the save under the ROM's name with their own extension (.sav, DeSmuME's .dsv)
+      const extension = file.name.match(/\.([^.]+)$/)?.[1] ?? "sav";
+      saveRef.current = { bytes: new Uint8Array(await file.arrayBuffer()), extension };
       dispatch({ type: "SAVE_CHANGED", fileName: file.name });
     } catch (err) {
       dispatch({ type: "SAVE_FAILED", message: describeError(err) });
@@ -279,7 +281,7 @@ export function useRandomizerApp() {
   const reset = useCallback(() => {
     revokeLastUrl();
     romBytesRef.current = null;
-    saveBytesRef.current = null;
+    saveRef.current = null;
     dispatch({ type: "RESET" });
   }, [revokeLastUrl]);
 

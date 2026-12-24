@@ -1,7 +1,8 @@
 use rand::rngs::StdRng;
 use crate::gen3::HasSpecies;
-use crate::gen3::species_pool::SpeciesPool;
-use crate::gen3::{read_u16, set_random, write_u16};
+use crate::species_pool::SpeciesPool;
+use crate::bytes::{read_u16, write_u16};
+use crate::gen3::set_random;
 use crate::gen3::constants::START_ADDRESS;
 
 
@@ -55,13 +56,13 @@ pub fn read_trainer_pokemon_slots(rom: &[u8], offset: usize, count: usize, step:
     slots
 }
 
-pub fn write_trainer_species(rom: &mut Vec<u8>, offset: usize, slots: &[TrainerPokemon], step: usize) {
+pub fn write_trainer_species(rom: &mut [u8], offset: usize, slots: &[TrainerPokemon], step: usize) {
     for (i, slot) in slots.iter().enumerate() {
         write_u16(rom, offset + i * step + 4, slot.species);
     }
 }
 
-pub fn randomize_trainer_slot(rom: &mut Vec<u8>, offset: usize, entry_size: usize, pool: &SpeciesPool, rng: &mut StdRng) {
+pub fn randomize_trainer_slot(rom: &mut [u8], offset: usize, entry_size: usize, pool: &SpeciesPool, rng: &mut StdRng) {
     let header = read_trainer_header(rom, offset, entry_size);
     let step = if header.poke_data_type & 1 != 0 {16} else {8};
     let count = header.num_pokemon as usize;
@@ -70,7 +71,7 @@ pub fn randomize_trainer_slot(rom: &mut Vec<u8>, offset: usize, entry_size: usiz
     write_trainer_species(rom, header.pokemon_offset, &slots, step);
 }
 
-pub fn randomize_all_trainer_battles(rom: &mut Vec<u8>, table_offset: usize, entry_size: usize, trainer_count: usize, pool: &SpeciesPool, rng: &mut StdRng) {
+pub fn randomize_all_trainer_battles(rom: &mut [u8], table_offset: usize, entry_size: usize, trainer_count: usize, pool: &SpeciesPool, rng: &mut StdRng) {
     for i in 0..trainer_count {
         let offset = table_offset + i * entry_size;
         randomize_trainer_slot(rom, offset, entry_size, pool, rng);
@@ -79,7 +80,7 @@ pub fn randomize_all_trainer_battles(rom: &mut Vec<u8>, table_offset: usize, ent
 
 /// Steven's partner team in the Mossdeep multi battle (Emerald only) lives outside the trainer
 /// table: 3 entries of 20 bytes (`species u16`, IV, level, nature, 6 EVs, 4 moves).
-pub fn randomize_mossdeep_steven(rom: &mut Vec<u8>, offset: usize, pool: &SpeciesPool, rng: &mut StdRng) {
+pub fn randomize_mossdeep_steven(rom: &mut [u8], offset: usize, pool: &SpeciesPool, rng: &mut StdRng) {
     for i in 0..3 {
         let pos = offset + i * 20;
         let species = pool.pick(read_u16(rom, pos), rng);
@@ -164,9 +165,9 @@ mod tests {
         let slots = read_trainer_pokemon_slots(&buf, 0, 3, 8);
 
         assert_eq!(slots.len(), 3);
-        for i in 0..3 {
-            assert_eq!(slots[i].level, (10 + i) as u8, "entry {} level", i);
-            assert_eq!(slots[i].species, 100 + i as u16, "entry {} species", i);
+        for (i, slot) in slots.iter().enumerate() {
+            assert_eq!(slot.level, (10 + i) as u8, "entry {} level", i);
+            assert_eq!(slot.species, 100 + i as u16, "entry {} species", i);
         }
     }
 

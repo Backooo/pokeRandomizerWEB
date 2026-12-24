@@ -52,23 +52,28 @@ is no server. An open-source release is planned.
 core/                           Rust crate (cdylib + rlib): wasm-bindgen, crc32fast, rand
   src/lib.rs                    WASM boundary: Options, randomize_rom, randomize_rom_batch,
                                 rom_info; test ROM helper
-  src/tables.rs                 encounter tables as species-field positions (GBC and DS)
+  src/tables.rs                 encounter tables as species-field positions; every generation's
+                                wild randomizer (randomize_tables, also unique wild Pokémon)
+  src/species_pool.rs           SpeciesPool (uniform or similar strength), LEGENDARIES (Gen 1-5)
+  src/bytes.rs                  read_u16/read_u32/write_u16, find_unique (pattern found once)
   src/gbc/                      Gen 1 and 2 randomizers
   src/rom_registry/gbc.rs       GbcRomInfo from gen1/gen2_offsets.ini, header-based lookup
-  src/nds/                      DS ROMs: header CRC, FNT/FAT, NARC members, overlays, ARM9, BLZ
+  src/nds/                      DS ROMs: header CRC, FNT/FAT, NARC members, overlays, ARM9, BLZ;
+                                nds/pokemon.rs: Gen 4/5 species pool and scripted statics
   src/gen4/                     Gen 4 randomizers (encounters.rs: DPPt/HGSS wild layouts)
   src/gen5/                     Gen 5 randomizers
   src/rom_registry/gen4.rs      Gen4RomInfo from gen4_offsets.ini, lookup by game code + version
   src/rom_registry/gen5.rs      Gen5RomInfo from gen5_offsets.ini, same lookup
+  src/rom_registry/mod.rs       shared: DsStatic, DS File<> parsing, friendly_name (GBC, DS)
   src/zip.rs                    ZipWriter (stored entries, handed out piece by piece)
   src/bps.rs                    BPS patch writer (SourceRead/TargetRead only)
   src/ini/mod.rs                split_section, parse_field, parse_hex_u32
   src/rom_registry/gen3.rs      RomInfo; parses the embedded gen3_offsets.ini once (OnceLock),
                                 resolves CopyFrom, lookup_rom()
-  src/gen3/mod.rs               HasSpecies, set_random, read_u16/write_u16, read_valid_species
-  src/gen3/species_pool.rs      SpeciesPool (uniform or similar strength), base stats table
-  src/gen3/constants.rs         START_ADDRESS, GEN3_LEGENDARIES, RARE_CANDY, MAX_PC_ITEM_QUANTITY
-  src/gen3/wild_encounters.rs   header/info/slot parsing, randomize + write
+  src/gen3/mod.rs               HasSpecies, set_random, read_valid_species, read_legendary_ids
+  src/gen3/base_stats.rs        find_base_stats_table, read_base_stat_totals
+  src/gen3/constants.rs         START_ADDRESS, RARE_CANDY, MAX_PC_ITEM_QUANTITY
+  src/gen3/wild_encounters.rs   header/info/slot parsing, encounter_tables
   src/gen3/starters.rs          randomize_starters (RSE), randomize_frlg_starters
   src/gen3/static_encounters.rs StaticEncounter, randomize_static_encounter(s)
   src/gen3/trainer_battles.rs   trainer table + Mossdeep Steven
@@ -99,8 +104,8 @@ Public WASM API:
 - `RomBatch::new(rom, options)`, then `add_rom(name, seed)` / `add_file(name, data)` per entry
   and `finish()`: a ZIP handed out piece by piece. `web/src/lib/wasm.ts` (`randomizeBatch`)
   appends each piece to a growing Blob, so a batch never has to fit into wasm memory. ROMs are
-  named `<base>-seed<seed>.<ext>` for consecutive seeds, each followed by a `.sav` copy of the
-  start save if given; an `add_rom` entry is byte-identical to `randomize_rom` (tested). The
+  named `<base>-seed<seed>.<ext>` for consecutive seeds, each followed by a copy of the start
+  save if given (named like the ROM, with the save's own extension: `.sav`, DeSmuME's `.dsv`); an `add_rom` entry is byte-identical to `randomize_rom` (tested). The
   user picks the count freely up to `maxRomCount` (ZIP under 1 GiB, at most 50: 50 for GBA).
   The frontend uses the batch whenever more than one ROM or a start save is chosen.
 - `Options` fields: `randomize_wild_pokemon`, `randomize_starter`,
@@ -134,8 +139,8 @@ starters or statics are on; Rare Candies) → return the ROM.
   extra filter, used by unique wild Pokémon). Filters stack: legendary kind, then the extra
   filter, then similar strength; when a filter leaves nothing, it is dropped. With none of
   these options on, the draw is exactly the old `species[rng.gen_range(0..len)]` (tested).
-- `known_seeds_keep_their_output` pins the Emerald (U) output hash for three seeds. A pure
-  refactor must keep it; an intended change updates it in the same commit.
+- `known_seeds_keep_their_output` pins the Emerald (U) output hash for four seeds, the last
+  with unique wild Pokémon, similar strength and legendary swaps on. A pure refactor must keep it; an intended change updates it in the same commit.
 - Unique wild Pokémon goes table by table, grass of every map first, then surfing, Rock Smash
   and fishing; inside one table each original species keeps one replacement, so the vanilla
   slot rates carry over. When the pool is used up, a new round starts.
@@ -151,8 +156,8 @@ starters or statics are on; Rare Candies) → return the ROM.
   between Celebi and Treecko; writing one shows a "?" Pokémon in-game. `read_valid_species`
   derives the list from the ROM's `PokedexOrder` table (one `u16` dex number per internal ID
   `1..=PokemonCount`, 0 for placeholders). Older notes saying "valid range 1..=386" were wrong.
-- `GEN3_LEGENDARIES` holds **dex numbers**; the ban filters on the dex entry, then keeps the
-  internal ID.
+- `LEGENDARIES` (`species_pool.rs`) holds **dex numbers**; the ban filters on the dex entry,
+  then keeps the internal ID.
 - **Pointers:** a pointer read from ROM data → file offset = `pointer - 0x08000000`.
   Offsets taken straight from `gen3_offsets.ini` (starters, statics, `PCPotionOffset`,
   `MossdeepStevenTeamOffset`) are **already file offsets**; do not subtract again.
@@ -336,8 +341,9 @@ starters or statics are on; Rare Candies) → return the ROM.
   Corner prizes (the prize menu shows the name from the ROM), Crystal's Odd Egg (needs
   movesets), Gen 1's ghost Marowak. Gen 2 statics clear the three always-flee lists at
   `FleeingDataOffset` (`+0`, `+0xE`, `+0x17`), as UPR does.
-- The global checksum at `0x14E` is recomputed after randomizing (UPR doesn't; real hardware
-  ignores it, some emulators warn).
+- The global checksum at `0x14E` stays as it was, like in UPR. Recomputing it made a
+  randomized French Red detect as English Red, which would write the wrong offsets on a second
+  run; real hardware ignores it.
 
 ## 6. Status
 
@@ -391,8 +397,9 @@ A feature is only done when it works on every supported version, or the gap is l
      choice a Route 101 script), so it needs research and in-emulator testing per version.
 3. **Gen 4 gaps:** test on real ROMs first. Missing: spoiler log (needs Gen 4 text
    decryption), 999 Rare Candies, save tools, starter sprites on the DPPt selection screen and
-   the rivals' starters (UPR patches both), roamers. Unknown: whether event Pokémon (Mew,
-   Deoxys, Darkrai, Shaymin, Arceus) disobey when randomized; UPR patches nothing there.
+   the rivals' starters (UPR patches both), roamers. Event Pokémon: per Bulbapedia ("Fateful encounter",
+   "Obedience") Gen 4 has no Mew/Deoxys-style disobedience, the flag only gates events (e.g.
+   Shaymin's Flower Paradise); UPR patches nothing either. Not checked in-game.
 4. **Gen 5 gaps:** test on real ROMs first. Missing like Gen 4: spoiler log (Gen 5 text
    encryption), Rare Candies, save tools, selection-screen sprites, roamers; B2W2 Habitat List
    (UPR doesn't write it either).

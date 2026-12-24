@@ -4,7 +4,7 @@
 use std::fmt::Write;
 
 use crate::gen3::constants::START_ADDRESS;
-use crate::gen3::read_u16;
+use crate::bytes::read_u16;
 use crate::gen3::starters::starter_offsets;
 use crate::gen3::text::decode;
 use crate::gen3::trainer_battles::{read_trainer_header, read_trainer_pokemon_slots};
@@ -83,7 +83,7 @@ fn summarize(slots: &[WildPokemon], rates: &[u8], names: &Names) -> String {
             None => rows.push((slot.species, rate as u32, slot.min_level, slot.max_level)),
         }
     }
-    rows.sort_by(|a, b| b.1.cmp(&a.1)); // stable: equal chances keep their slot order
+    rows.sort_by_key(|row| std::cmp::Reverse(row.1)); // stable: equal chances keep their slot order
     let levels = |min: u8, max: u8| if min == max { format!("Lv{}", min) } else { format!("Lv{}-{}", min, max) };
     rows.iter()
         .map(|&(species, chance, min, max)| format!("{} {}% {}", names.species(species), chance, levels(min, max)))

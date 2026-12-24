@@ -7,18 +7,18 @@ pub fn split_section(raw: &str, keep: impl Fn(&str) -> bool) -> Vec<(&str, &str)
         let offset = line.as_ptr() as usize - raw.as_ptr() as usize;
 
         if let Some(header) = line.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
-            if let Some((prev_header, start)) = current.take() {
-                if keep(prev_header) {
-                    sections.push((prev_header, raw[start..offset].trim()));
-                }
+            if let Some((prev_header, start)) = current.take()
+                && keep(prev_header)
+            {
+                sections.push((prev_header, raw[start..offset].trim()));
             }
             current = Some((header, offset + line.len()));
         }
     }
-    if let Some((prev_header, start)) = current {
-        if keep(prev_header) {
-            sections.push((prev_header, raw[start..].trim()));
-        }
+    if let Some((prev_header, start)) = current
+        && keep(prev_header)
+    {
+        sections.push((prev_header, raw[start..].trim()));
     }
 
     sections
@@ -38,11 +38,11 @@ pub fn resolve_copy_from(sections: &[(&str, &str)], content: &str) -> String {
         let resolved_parent = resolve_copy_from(sections, parent_content);
         let mut result = content.to_string();
         for line in resolved_parent.lines() {
-            if let Some((key, _)) = line.split_once('=') {
-                if parse_field(content, key).is_none() {
-                    result.push('\n');
-                    result.push_str(line);
-                }
+            if let Some((key, _)) = line.split_once('=')
+                && parse_field(content, key).is_none()
+            {
+                result.push('\n');
+                result.push_str(line);
             }
         }
         result
@@ -72,6 +72,24 @@ pub fn parse_number(value: &str) -> Option<u32> {
     }
 }
 
+/// Looks up `key` among a section's `Key=Value` lines and returns its value, if present.
+pub fn parse_field<'a>(section: &'a str, key: &str) -> Option<&'a str> {
+    for line in section.lines() {
+        if let Some((k, value)) = line.split_once('=')
+            && key == k
+        {
+            return Some(value);
+        }
+    }
+    None
+}
+
+/// Parses a hex string (with or without a `0x` prefix) into a `u32`.
+pub fn parse_hex_u32(value: &str) -> u32 {
+    let rest = value.trim_start_matches("0x");
+    u32::from_str_radix(rest, 16).unwrap()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -82,22 +100,4 @@ mod tests {
         assert_eq!(parse_file_offsets(line, "StarterOffsets1"), vec![(782, 639), (782, 0x361)]);
         assert_eq!(parse_file_offsets("X={Species=[342:0x261, 342:0x2BE]}", "Species"), vec![(342, 0x261), (342, 0x2BE)]);
     }
-}
-
-/// Looks up `key` among a section's `Key=Value` lines and returns its value, if present.
-pub fn parse_field<'a>(section: &'a str, key: &str) -> Option<&'a str> {
-    for line in section.lines() {
-        if let Some((k, value)) = line.split_once('=') {
-            if key == k {
-                return Some(value);
-            }
-        }
-    }
-    return None;
-}
-
-/// Parses a hex string (with or without a `0x` prefix) into a `u32`.
-pub fn parse_hex_u32(value: &str) -> u32 {
-    let rest = value.trim_start_matches("0x");
-    u32::from_str_radix(rest, 16).unwrap()
 }

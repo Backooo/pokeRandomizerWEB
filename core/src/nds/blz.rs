@@ -6,15 +6,13 @@
 //! `count = high nibble + 3` and `distance = low 12 bits + 3`. Everything before the compressed
 //! length stays raw.
 
+use crate::bytes::read_u32;
+
 const MIN_MATCH: usize = 3;
 const MAX_MATCH: usize = 18;
 const MIN_DISTANCE: usize = 3;
 const MAX_DISTANCE: usize = 0xFFF + 3;
 const MAX_CHAIN: usize = 256; // hash-chain steps per position; plenty for executable code
-
-fn u32_at(data: &[u8], offset: usize) -> u32 {
-    u32::from_le_bytes(data[offset..offset + 4].try_into().unwrap())
-}
 
 /// The footer's header length is 8 to 11 (8 plus up to 3 bytes of alignment padding).
 pub fn looks_compressed(file: &[u8]) -> bool {
@@ -23,7 +21,7 @@ pub fn looks_compressed(file: &[u8]) -> bool {
 
 /// How many bytes at the start are stored raw.
 pub fn raw_prefix_len(file: &[u8]) -> Option<usize> {
-    let encoded = (u32_at(file, file.len().checked_sub(8)?) & 0xFF_FFFF) as usize;
+    let encoded = (read_u32(file, file.len().checked_sub(8)?) & 0xFF_FFFF) as usize;
     file.len().checked_sub(encoded)
 }
 
@@ -34,9 +32,9 @@ pub fn decompress(file: &[u8]) -> Result<Vec<u8>, &'static str> {
     if len < 8 {
         return Err("too short to be BLZ data");
     }
-    let footer = u32_at(file, len - 8);
+    let footer = read_u32(file, len - 8);
     let (header_len, encoded_len) = ((footer >> 24) as usize, (footer & 0xFF_FFFF) as usize);
-    let extra = u32_at(file, len - 4) as usize;
+    let extra = read_u32(file, len - 4) as usize;
     if header_len < 8 || header_len > encoded_len || encoded_len > len {
         return Err("bad BLZ footer");
     }
@@ -146,7 +144,7 @@ pub fn compress(data: &[u8], min_raw_prefix: usize) -> Vec<u8> {
     let mut out = data[..raw_prefix].to_vec();
     out.extend(packed[..best_packed].iter().rev());
     let mut header_len = 8;
-    while out.len() % 4 != 0 {
+    while !out.len().is_multiple_of(4) {
         out.push(0xFF);
         header_len += 1;
     }
@@ -167,7 +165,7 @@ mod tests {
         (0..len)
             .map(|i| {
                 state = state.wrapping_mul(1103515245).wrapping_add(12345);
-                if (state >> 16) % 5 == 0 { (state >> 24) as u8 } else { [0x00, 0x20, 0x47, 0x70, 0xB5, 0x1C][i % 6] }
+                if (state >> 16).is_multiple_of(5) { (state >> 24) as u8 } else { [0x00, 0x20, 0x47, 0x70, 0xB5, 0x1C][i % 6] }
             })
             .collect()
     }

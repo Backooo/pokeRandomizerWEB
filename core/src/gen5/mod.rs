@@ -4,18 +4,14 @@
 use rand::{SeedableRng, rngs::StdRng};
 
 use crate::Options;
-use crate::gen3::species_pool::SpeciesPool;
+use crate::bytes::{find_unique, read_u16, write_u16};
+use crate::nds::pokemon::randomize_statics;
 use crate::nds::{NdsRom, NdsView};
+use crate::species_pool::SpeciesPool;
 use crate::rom_registry::gen5::{Gen5Kind, Gen5RomInfo};
 use crate::tables::{Kind, Slot, Table, Width, randomize_tables};
 
 pub const POKEMON_COUNT: u16 = 649;
-/// Legendaries and mythicals by National Dex number, which Gen 5 uses as species IDs.
-pub const LEGENDARIES: [u16; 48] = [
-    144, 145, 146, 150, 151, 243, 244, 245, 249, 250, 251, 377, 378, 379, 380, 381, 382, 383, 384, 385, 386,
-    480, 481, 482, 483, 484, 485, 486, 487, 488, 489, 490, 491, 492, 493, 494, 638, 639, 640, 641, 642, 643,
-    644, 645, 646, 647, 648, 649,
-];
 const SEASON_SIZE: usize = 232;
 /// Per season: grass, double grass, shaking grass, surfing, rippling water, fishing, fishing spots.
 const SLOT_SETS: [(Kind, usize); 7] = [
@@ -29,51 +25,15 @@ const SLOT_SETS: [(Kind, usize); 7] = [
 ];
 const HIDDEN_HOLLOW_VERSION_SIZE: usize = 78; // 3 rarity groups of 26 bytes, 4 species each
 
-fn u16_at(bytes: &[u8], offset: usize) -> u16 {
-    u16::from_le_bytes([bytes[offset], bytes[offset + 1]])
-}
-
-fn write_u16(bytes: &mut [u8], offset: usize, value: u16) {
-    bytes[offset..offset + 2].copy_from_slice(&value.to_le_bytes());
-}
-
-fn find_unique(haystack: &[u8], needle: &[u8]) -> Option<usize> {
-    if needle.is_empty() {
-        return None;
-    }
-    let mut found = haystack.windows(needle.len()).enumerate().filter(|(_, w)| *w == needle).map(|(i, _)| i);
-    match (found.next(), found.next()) {
-        (Some(position), None) => Some(position),
-        _ => None,
-    }
-}
-
-fn file<'a>(info: &'a Gen5RomInfo, key: &str) -> Result<&'a str, String> {
-    info.file(key).ok_or_else(|| format!("The ini has no {} file for {}.", key, info.name))
-}
-
 pub fn species_pool(rom: &[u8], info: &Gen5RomInfo, options: &Options) -> Result<SpeciesPool, String> {
-    let species = (1..=POKEMON_COUNT).filter(|s| !(options.ban_legendaries && LEGENDARIES.contains(s))).collect();
-    let totals = if options.similar_strength {
-        let view = NdsView { bytes: rom };
-        let members = view.narc_members(file(info, "PokemonStats")?)?;
-        let totals = (0..=POKEMON_COUNT as usize)
-            .map(|i| members.get(i).and_then(|m| rom.get(m.start..m.start + 6)).map(|s| s.iter().map(|&b| b as u16).sum()))
-            .collect::<Option<Vec<u16>>>()
-            .ok_or("The base stats table is shorter than 649 Pokémon.")?;
-        Some(totals)
-    } else {
-        None
-    };
-    let legendaries = options.legendaries_stay_legendary.then(|| LEGENDARIES.to_vec());
-    Ok(SpeciesPool::new(species, totals, legendaries))
+    crate::nds::pokemon::species_pool(rom, info.file("PokemonStats")?, POKEMON_COUNT, options)
 }
 
 pub fn encounter_tables(view: NdsView, info: &Gen5RomInfo) -> Result<Vec<Table>, String> {
     let rom = view.bytes;
     let slot = |offset| Slot { offset, width: Width::U16Forme };
     let mut tables = Vec::new();
-    for member in view.narc_members(file(info, "WildPokemon")?)? {
+    for member in view.narc_members(info.file("WildPokemon")?)? {
         // one season, or spring, summer, autumn and winter one after another
         let seasons = if member.len() >= 4 * SEASON_SIZE { 4 } else if member.len() >= SEASON_SIZE { 1 } else { 0 };
         for season in 0..seasons {
@@ -88,13 +48,13 @@ pub fn encounter_tables(view: NdsView, info: &Gen5RomInfo) -> Result<Vec<Table>,
             }
         }
     }
-    if let (Some(path), Some(version)) = (info.file("HiddenHollows"), info.hidden_hollow_index) {
+    if let (Ok(path), Some(version)) = (info.file("HiddenHollows"), info.hidden_hollow_index) {
         for member in view.narc_members(path)? {
             for group in 0..3 {
                 let start = member.start + version * HIDDEN_HOLLOW_VERSION_SIZE + group * 26;
                 let slots: Vec<Slot> = (0..4)
                     .map(|i| start + i * 2)
-                    .filter(|&o| o + 2 <= member.end && u16_at(rom, o) != 0)
+                    .filter(|&o| o + 2 <= member.end && read_u16(rom, o) != 0)
                     .map(|offset| Slot { offset, width: Width::U16 })
                     .collect();
                 if !slots.is_empty() {
@@ -117,7 +77,7 @@ pub fn randomize(rom: Vec<u8>, seed: u64, options: &Options, info: &Gen5RomInfo,
         randomize_starters(&mut nds, info, pool, &mut rng)?;
     }
     if options.randomize_static_encounters {
-        randomize_statics(&mut nds, info, pool, &mut rng)?;
+        randomize_statics(&mut nds, info.file("Scripts")?, &info.statics, pool, &mut rng)?;
     }
     if options.randomize_trainer_battles {
         randomize_trainers(&mut nds, info, pool, &mut rng)?;
@@ -127,7 +87,7 @@ pub fn randomize(rom: Vec<u8>, seed: u64, options: &Options, info: &Gen5RomInfo,
 
 /// Every script place that names a starter gets the new species; the cry table follows.
 fn randomize_starters(nds: &mut NdsRom, info: &Gen5RomInfo, pool: &SpeciesPool, rng: &mut StdRng) -> Result<(), String> {
-    let scripts = nds.view().narc_members(file(info, "Scripts")?)?;
+    let scripts = nds.view().narc_members(info.file("Scripts")?)?;
     let at = |(member, offset): (u16, usize)| {
         let range = scripts.get(member as usize)?;
         (range.start + offset + 2 <= range.end).then_some(range.start + offset)
@@ -135,7 +95,7 @@ fn randomize_starters(nds: &mut NdsRom, info: &Gen5RomInfo, pool: &SpeciesPool, 
     let mut chosen = [0u16; 3];
     for (n, places) in info.starters.iter().enumerate() {
         let first = places.first().and_then(|&p| at(p)).ok_or("A starter's script offset is outside its file.")?;
-        chosen[n] = pool.pick(u16_at(&nds.bytes, first), rng);
+        chosen[n] = pool.pick(read_u16(&nds.bytes, first), rng);
         for &place in places {
             if let Some(position) = at(place) {
                 write_u16(&mut nds.bytes, position, chosen[n]);
@@ -157,36 +117,13 @@ fn randomize_starters(nds: &mut NdsRom, info: &Gen5RomInfo, pool: &SpeciesPool, 
     Ok(())
 }
 
-fn randomize_statics(nds: &mut NdsRom, info: &Gen5RomInfo, pool: &SpeciesPool, rng: &mut StdRng) -> Result<(), String> {
-    let scripts = nds.view().narc_members(file(info, "Scripts")?)?;
-    let at = |(member, offset): (u16, usize), len: usize| {
-        let range = scripts.get(member as usize)?;
-        (range.start + offset + len <= range.end).then_some(range.start + offset)
-    };
-    for encounter in &info.statics {
-        let Some(first) = at(encounter.species[0], 2) else { continue };
-        let species = pool.pick(u16_at(&nds.bytes, first), rng);
-        for &entry in &encounter.species {
-            if let Some(position) = at(entry, 2) {
-                write_u16(&mut nds.bytes, position, species);
-            }
-        }
-        for &entry in &encounter.forme {
-            if let Some(position) = at(entry, 1) {
-                nds.bytes[position] = 0;
-            }
-        }
-    }
-    Ok(())
-}
-
 /// `trpoke` entries: difficulty, ability/gender, `u16` level, `u16` species, `u16` forme, then an
 /// item and 4 moves if the `trdata` flags say so. B2W2's Driftveil tournament (PWT) teams sit in
 /// their own NARC with the species at offset 0 of each member.
 fn randomize_trainers(nds: &mut NdsRom, info: &Gen5RomInfo, pool: &SpeciesPool, rng: &mut StdRng) -> Result<(), String> {
     let view = nds.view();
-    let trainers = view.narc_members(file(info, "TrainerData")?)?;
-    let teams = view.narc_members(file(info, "TrainerPokemon")?)?;
+    let trainers = view.narc_members(info.file("TrainerData")?)?;
+    let teams = view.narc_members(info.file("TrainerPokemon")?)?;
     let mut fields = Vec::new(); // (species offset, forme offset)
     for (trainer, team) in trainers.iter().zip(&teams).skip(1) {
         if trainer.len() < 4 {
@@ -203,17 +140,17 @@ fn randomize_trainers(nds: &mut NdsRom, info: &Gen5RomInfo, pool: &SpeciesPool, 
             fields.push((entry + 4, Some(entry + 6)));
         }
     }
-    if info.kind == Gen5Kind::Black2White2 {
-        if let Some(path) = info.file("DriftveilPokemon") {
-            for member in view.narc_members(path)?.into_iter().skip(1) {
-                if member.len() >= 2 {
-                    fields.push((member.start, None));
-                }
+    if info.kind == Gen5Kind::Black2White2
+        && let Ok(path) = info.file("DriftveilPokemon")
+    {
+        for member in view.narc_members(path)?.into_iter().skip(1) {
+            if member.len() >= 2 {
+                fields.push((member.start, None));
             }
         }
     }
     for (species_at, forme_at) in fields {
-        let species = pool.pick(u16_at(&nds.bytes, species_at) & 0x7FF, rng);
+        let species = pool.pick(read_u16(&nds.bytes, species_at) & 0x7FF, rng);
         write_u16(&mut nds.bytes, species_at, species);
         if let Some(forme) = forme_at {
             write_u16(&mut nds.bytes, forme, 0); // the old forme belonged to the old species
@@ -262,11 +199,11 @@ mod tests {
         let members = rom.view().narc_members(info.file("Scripts").unwrap()).unwrap();
         for places in &info.starters {
             for &(member, offset) in places {
-                assert_eq!(u16_at(&rom.bytes, members[member as usize].start + offset), 25);
+                assert_eq!(read_u16(&rom.bytes, members[member as usize].start + offset), 25);
             }
         }
         let overlay = rom.view().overlay(223).unwrap();
         let cry = info.starter_cry_prefix.len();
-        assert_eq!([u16_at(&overlay, cry), u16_at(&overlay, cry + 2), u16_at(&overlay, cry + 4)], [25; 3]);
+        assert_eq!([read_u16(&overlay, cry), read_u16(&overlay, cry + 2), read_u16(&overlay, cry + 4)], [25; 3]);
     }
 }

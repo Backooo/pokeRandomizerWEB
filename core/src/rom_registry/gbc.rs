@@ -4,6 +4,7 @@
 
 use std::sync::OnceLock;
 
+use super::friendly_name;
 use crate::ini::{parse_field, parse_number, resolve_copy_from, split_section};
 
 #[derive(Clone)]
@@ -43,24 +44,6 @@ fn list(value: &str) -> Vec<usize> {
     value.trim_matches(['[', ']']).split(',').filter_map(|v| parse_number(v.trim())).map(|v| v as usize).collect()
 }
 
-fn friendly_name(section: &str, generation: u8) -> String {
-    let (game, rest) = section.split_once(" (").unwrap_or((section, ")"));
-    let region = match rest.trim_end_matches(')').split([' ', ')']).next().unwrap_or("") {
-        "U" => "USA, Europe",
-        "J" => "Japan",
-        "G" => "Germany",
-        "F" => "France",
-        "S" => "Spain",
-        "I" => "Italy",
-        "K" => "Korea",
-        other => other,
-    };
-    let detail = rest.trim_end_matches(')').split_once(' ').map(|(_, d)| format!(" ({})", d.trim_matches([')', '(']))).unwrap_or_default();
-    let detail = if section.contains("T-Eng") { " (English Fan Translation)".to_string() } else { detail };
-    let _ = generation;
-    format!("Pokemon - {game} Version ({region}){detail}")
-}
-
 fn parse_rom_info(section: &str, content: &str, generation: u8) -> Option<GbcRomInfo> {
     let hex = |key: &str| parse_field(content, key).and_then(parse_number).map(|v| v as usize);
     let supports_statics = parse_field(content, "StaticPokemonSupport") != Some("0");
@@ -72,7 +55,7 @@ fn parse_rom_info(section: &str, content: &str, generation: u8) -> Option<GbcRom
         .collect();
     let starter = |n: u8| parse_field(content, &format!("StarterOffsets{n}")).map(list).unwrap_or_default();
     Some(GbcRomInfo {
-        name: friendly_name(section, generation),
+        name: friendly_name(section, "USA, Europe"),
         generation,
         signature: parse_field(content, "Game")?.to_string(),
         version: parse_field(content, "Version")?.parse().ok()?,

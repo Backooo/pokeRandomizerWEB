@@ -3,18 +3,13 @@
 
 use std::sync::OnceLock;
 
+use super::{DsStatic, ds_files, ds_statics, friendly_name};
 use crate::ini::{parse_field, parse_file_offsets, parse_number, resolve_copy_from, split_section};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Gen5Kind {
     BlackWhite,
     Black2White2,
-}
-
-/// One scripted encounter: the species sits as a `u16` at every `(script file, offset)`.
-pub struct Gen5Static {
-    pub species: Vec<(u16, usize)>,
-    pub forme: Vec<(u16, usize)>,
 }
 
 pub struct Gen5RomInfo {
@@ -27,43 +22,19 @@ pub struct Gen5RomInfo {
     pub starters: [Vec<(u16, usize)>; 3],
     pub starter_cry_overlay: Option<u32>,
     pub starter_cry_prefix: Vec<u8>,
-    pub statics: Vec<Gen5Static>,
+    pub statics: Vec<DsStatic>,
     /// Which half of each Hidden Hollow entry belongs to this version (B2W2).
     pub hidden_hollow_index: Option<usize>,
 }
 
 impl Gen5RomInfo {
-    pub fn file(&self, key: &str) -> Option<&str> {
-        self.files.iter().find(|(k, _)| k == key).map(|(_, path)| path.as_str())
+    pub fn file(&self, key: &str) -> Result<&str, String> {
+        let path = self.files.iter().find(|(k, _)| k == key).map(|(_, path)| path.as_str());
+        path.ok_or_else(|| format!("The ini has no {} file for {}.", key, self.name))
     }
 }
 
 const RAW_INI: &str = include_str!("../../../romentries/gen5_offsets.ini");
-
-/// "Black 2 (J Rev 1)" → "Pokemon - Black Version 2 (Japan) (Rev 1)", like the other names.
-fn friendly_name(section: &str) -> String {
-    let (game, rest) = section.split_once(" (").unwrap_or((section, ")"));
-    let inner = rest.trim_end_matches(')');
-    let (region, revision) = inner.split_once(' ').map_or((inner, None), |(r, rev)| (r, Some(rev)));
-    let region = match region {
-        "U" => "USA",
-        "J" => "Japan",
-        "G" => "Germany",
-        "F" => "France",
-        "S" => "Spain",
-        "I" => "Italy",
-        "K" => "Korea",
-        other => other,
-    };
-    let game = match game.split_once(' ') {
-        Some((color, number)) => format!("{color} Version {number}"),
-        None => format!("{game} Version"),
-    };
-    match revision {
-        Some(revision) => format!("Pokemon - {game} ({region}) ({revision})"),
-        None => format!("Pokemon - {game} ({region})"),
-    }
-}
 
 fn hex_bytes(hex: &str) -> Vec<u8> {
     (0..hex.len() / 2).filter_map(|i| u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).ok()).collect()
@@ -75,30 +46,17 @@ fn parse_rom_info(section: &str, content: &str) -> Option<Gen5RomInfo> {
         "BW2" => Gen5Kind::Black2White2,
         _ => return None,
     };
-    let files = content
-        .lines()
-        .filter_map(|line| {
-            let (key, value) = line.strip_prefix("File<")?.split_once(">=<")?;
-            Some((key.to_string(), value.split_once(',')?.0.trim().to_string()))
-        })
-        .collect();
     let starter = |n: u8| parse_file_offsets(&format!("X={}", parse_field(content, &format!("StarterOffsets{n}")).unwrap_or("[]")), "X");
-    let statics = content
-        .lines()
-        .filter(|line| line.starts_with("StaticPokemon{}=") || line.starts_with("StaticPokemonFakeBall{}="))
-        .map(|line| Gen5Static { species: parse_file_offsets(line, "Species"), forme: parse_file_offsets(line, "Forme") })
-        .filter(|s| !s.species.is_empty())
-        .collect();
     Some(Gen5RomInfo {
-        name: friendly_name(section),
+        name: friendly_name(section, "USA"),
         game_code: parse_field(content, "Game")?.to_string(),
         version: parse_field(content, "Version")?.parse().ok()?,
         kind,
-        files,
+        files: ds_files(content),
         starters: [starter(1), starter(2), starter(3)],
         starter_cry_overlay: parse_field(content, "StarterCryOvlNumber").and_then(|n| n.parse().ok()),
         starter_cry_prefix: parse_field(content, "StarterCryTablePrefix").map(hex_bytes).unwrap_or_default(),
-        statics,
+        statics: ds_statics(content, &["StaticPokemon{}=", "StaticPokemonFakeBall{}="]),
         hidden_hollow_index: parse_field(content, "HiddenHollowIndex").and_then(parse_number).map(|n| n as usize),
     })
 }
@@ -131,7 +89,7 @@ mod tests {
                 assert!((a.game_code.as_str(), a.version) != (b.game_code.as_str(), b.version), "{} and {} collide", a.name, b.name);
             }
             for file in ["WildPokemon", "TrainerData", "TrainerPokemon", "Scripts", "PokemonStats"] {
-                assert!(a.file(file).is_some(), "{}: no {}", a.name, file);
+                assert!(a.file(file).is_ok(), "{}: no {}", a.name, file);
             }
             assert!(a.starters.iter().all(|s| !s.is_empty()), "{}: starters", a.name);
             assert!(!a.statics.is_empty(), "{}: statics", a.name);
@@ -148,6 +106,6 @@ mod tests {
         let black2 = lookup_rom("IREO", 0).expect("Black 2 (U)");
         assert_eq!(black2.name, "Pokemon - Black Version 2 (USA)");
         assert_eq!(black2.kind, Gen5Kind::Black2White2);
-        assert_eq!(black2.file("WildPokemon"), Some("a/1/2/7"), "its own files, not Black's via CopyFrom");
+        assert_eq!(black2.file("WildPokemon"), Ok("a/1/2/7"), "its own files, not Black's via CopyFrom");
     }
 }

@@ -1,20 +1,5 @@
-use std::collections::HashSet;
-
-use rand::rngs::StdRng;
-use crate::gen3::HasSpecies;
 use crate::gen3::constants::START_ADDRESS;
-use crate::gen3::species_pool::SpeciesPool;
-use crate::gen3::{set_random, write_u16};
-
-impl HasSpecies for WildPokemon {
-    fn species(&self) -> u16 {
-        self.species
-    }
-
-    fn set_species(&mut self, species: u16) {
-        self.species = species;
-    }
-}
+use crate::tables::{Kind, Slot, Table, Width};
 
 pub struct WildPokemonHeader {
     pub map_group: u8,
@@ -102,70 +87,38 @@ pub fn read_all_headers(rom: &[u8], start_offset: usize) -> Vec<WildPokemonHeade
     headers
 }
 
-fn read_encounter(rom: &[u8], offset: Option<u32>, count: usize) -> Option<(usize, Vec<WildPokemon>)> {
-    let offset = offset?;
-    let offset_usize = offset.try_into().unwrap();
-    let info = read_info(rom, offset_usize);
-    let wild_offset: usize = info.wild_pokemon_offset.try_into().unwrap();
-    let slots = read_wild_pokemon_slots(rom, wild_offset, count);
-    Some((wild_offset, slots))
-}
-
-pub fn randomize_all_encounters(rom: &mut Vec<u8>, table_offset: usize, pool: &SpeciesPool, rng: &mut StdRng) {
+/// Every map's slots as encounter tables, map by map: land, water, Rock Smash, fishing. Unique
+/// wild Pokémon then goes by kind, grass first, where a Nuzlocke's first encounter usually is.
+pub fn encounter_tables(rom: &[u8], table_offset: usize) -> Vec<Table> {
+    let kinds = [Kind::Grass, Kind::Surfing, Kind::RockSmash, Kind::Fishing];
+    let mut tables = Vec::new();
     for header in read_all_headers(rom, table_offset) {
-        for (info_offset, count) in header.encounter_types() {
-            if let Some((slots_offset, mut slots)) = read_encounter(rom, info_offset, count) {
-                set_random(&mut slots, pool, rng);
-                write_species(rom, slots_offset, &slots);
-            }
+        for ((info_offset, count), kind) in header.encounter_types().into_iter().zip(kinds) {
+            let Some(info_offset) = info_offset else { continue };
+            let slots_offset = read_info(rom, info_offset as usize).wild_pokemon_offset as usize;
+            // 4 bytes per slot: min level, max level, u16 species
+            let slots = (0..count).map(|i| Slot { offset: slots_offset + i * 4 + 2, width: Width::U16 }).collect();
+            tables.push(Table { kind, slots, banned: None });
         }
     }
-}
-
-/// Like `randomize_all_encounters`, but no species shows up in two tables as long as the pool
-/// has unused ones left; after that a fresh round starts. Tables go by type, grass first, since
-/// that is where a Nuzlocke's first encounter usually is. Inside a table, each original species
-/// keeps one replacement, so the vanilla slot rates carry over.
-pub fn randomize_all_encounters_unique(rom: &mut Vec<u8>, table_offset: usize, pool: &SpeciesPool, rng: &mut StdRng) {
-    let headers = read_all_headers(rom, table_offset);
-    let mut used: HashSet<u16> = HashSet::new();
-    for kind in 0..4 {
-        for header in &headers {
-            let (info_offset, count) = header.encounter_types()[kind];
-            let Some((slots_offset, mut slots)) = read_encounter(rom, info_offset, count) else {
-                continue;
-            };
-            let mut replacements: Vec<(u16, u16)> = Vec::new();
-            for slot in &mut slots {
-                let replacement = match replacements.iter().find(|(original, _)| *original == slot.species) {
-                    Some(&(_, replacement)) => replacement,
-                    None => {
-                        if used.len() >= pool.species().len() {
-                            used.clear();
-                        }
-                        let replacement = pool.pick_where(slot.species, rng, |s| !used.contains(&s));
-                        used.insert(replacement);
-                        replacements.push((slot.species, replacement));
-                        replacement
-                    }
-                };
-                slot.species = replacement;
-            }
-            write_species(rom, slots_offset, &slots);
-        }
-    }
-}
-
-pub fn write_species(rom: &mut Vec<u8>, offset: usize, slots: &[WildPokemon]) {
-    for (i, slot) in slots.iter().enumerate() {
-        write_u16(rom, offset + i * 4 + 2, slot.species);
-    }
+    tables
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::HashSet;
+
     use rand::SeedableRng;
+    use rand::rngs::StdRng;
+
+    use crate::species_pool::SpeciesPool;
+    use crate::tables::randomize_tables;
+
+    fn randomize(rom: &mut [u8], pool: &SpeciesPool, seed: u64, unique: bool) {
+        let tables = encounter_tables(rom, 0x552D48);
+        randomize_tables(rom, &tables, pool, &mut StdRng::seed_from_u64(seed), unique);
+    }
 
     #[test]
     #[ignore = "requires a local Emerald (U) ROM file that is not checked into the repo"]
@@ -207,15 +160,15 @@ mod tests {
     fn test_random_encounters() {
         let rom = crate::read_test_rom(crate::EMERALD_U);
         let pool = SpeciesPool::uniform(crate::gen3::read_valid_species(&rom, 0x31DC82, 411, false));
-        let randomize = |seed| {
+        let randomized = |seed| {
             let mut out = rom.clone();
-            randomize_all_encounters(&mut out, 0x552D48, &pool, &mut StdRng::seed_from_u64(seed));
+            randomize(&mut out, &pool, seed, false);
             out
         };
 
         // assert! instead of assert_eq!, which would print 16 MB on failure
-        assert!(randomize(1) == randomize(1), "same seed must produce the same result");
-        assert!(randomize(1) != randomize(2), "different seeds should usually produce different results");
+        assert!(randomized(1) == randomized(1), "same seed must produce the same result");
+        assert!(randomized(1) != randomized(2), "different seeds should usually produce different results");
     }
 
     #[test]
@@ -224,9 +177,7 @@ mod tests {
         let original = crate::read_test_rom(crate::EMERALD_U);
         let mut randomized = original.clone();
         let valid_species = crate::gen3::read_valid_species(&original, 0x31DC82, 411, false);
-        let mut rng = StdRng::seed_from_u64(1);
-
-        randomize_all_encounters(&mut randomized, 0x552D48, &SpeciesPool::uniform(valid_species.clone()), &mut rng);
+        randomize(&mut randomized, &SpeciesPool::uniform(valid_species.clone()), 1, false);
 
         let original_headers = read_all_headers(&original, 0x552D48);
         let randomized_headers = read_all_headers(&randomized, 0x552D48);
@@ -273,12 +224,13 @@ mod tests {
     fn unique_encounters_give_every_grass_table_its_own_species_while_the_pool_lasts() {
         let mut rom = crate::read_test_rom(crate::EMERALD_U);
         let pool = SpeciesPool::uniform(crate::gen3::read_valid_species(&rom, 0x31DC82, 411, false));
-        randomize_all_encounters_unique(&mut rom, 0x552D48, &pool, &mut StdRng::seed_from_u64(3));
+        randomize(&mut rom, &pool, 3, true);
 
         let mut seen: HashSet<u16> = HashSet::new();
         let mut tables = 0;
         for header in read_all_headers(&rom, 0x552D48) {
-            let Some((_, slots)) = read_encounter(&rom, header.land_mons_offset, 12) else { continue };
+            let Some(land) = header.land_mons_offset else { continue };
+            let slots = read_wild_pokemon_slots(&rom, read_info(&rom, land as usize).wild_pokemon_offset as usize, 12);
             let species: HashSet<u16> = slots.iter().map(|s| s.species).collect();
             if seen.len() + species.len() > pool.species().len() {
                 break; // the pool ran out, a second round may repeat species
@@ -349,43 +301,4 @@ mod tests {
         let headers = read_all_headers(&buf, 0);
         assert_eq!(headers.len(), 3, "must stop at the 0xFF terminator and not read past it");
     }
-
-    #[test]
-    fn set_random_changes_species_but_not_levels() {
-        let mut slots = vec![
-            WildPokemon { min_level: 5, max_level: 10, species: 1 },
-            WildPokemon { min_level: 20, max_level: 25, species: 2 },
-        ];
-        let pool = SpeciesPool::uniform((1..387).collect());
-        let mut rng = StdRng::seed_from_u64(1);
-        set_random(&mut slots, &pool, &mut rng);
-
-        assert_eq!(slots[0].min_level, 5);
-        assert_eq!(slots[0].max_level, 10);
-        assert_eq!(slots[1].min_level, 20);
-        assert_eq!(slots[1].max_level, 25);
-        for slot in &slots {
-            assert!(slot.species >= 1 && slot.species < 387, "species {} out of valid range 1..387", slot.species);
-        }
-    }
-
-    #[test]
-    fn write_species_only_touches_species_bytes_not_level_bytes() {
-        let mut rom = vec![0xAAu8; 16];
-        let slots = vec![
-            WildPokemon { min_level: 1, max_level: 2, species: 0x1234 },
-            WildPokemon { min_level: 1, max_level: 2, species: 0x5678 },
-        ];
-        write_species(&mut rom, 0, &slots);
-
-        // level bytes of each 4-byte slot must remain untouched
-        assert_eq!(rom[0], 0xAA);
-        assert_eq!(rom[1], 0xAA);
-        assert_eq!(rom[4], 0xAA);
-        assert_eq!(rom[5], 0xAA);
-        // species bytes must be overwritten with the slot's species
-        assert_eq!(&rom[2..4], &0x1234u16.to_le_bytes());
-        assert_eq!(&rom[6..8], &0x5678u16.to_le_bytes());
-    }
 }
-

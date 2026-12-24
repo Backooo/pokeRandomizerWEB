@@ -62,6 +62,12 @@ export async function randomizeRom(
   return randomize_rom(bytes, seed, toWasmOptions(options));
 }
 
+/** A save made before the starter choice, copied next to every ROM of a batch. */
+export interface StartSave {
+  bytes: Uint8Array;
+  extension: string;
+}
+
 /**
  * A ZIP with `count` ROMs named `<baseName>-seed<seed>.<extension>` (seeds `firstSeed`, `firstSeed + 1`,
  * …), each with a copy of `save` named like it if given. Every piece goes straight into a Blob,
@@ -74,7 +80,7 @@ export async function randomizeBatch(
   options: RandomizeOptions,
   baseName: string,
   extension: string,
-  save: Uint8Array | null,
+  save: StartSave | null,
   onProgress: (done: number) => void,
 ): Promise<Blob> {
   await ensureInit();
@@ -85,7 +91,7 @@ export async function randomizeBatch(
       const seed = firstSeed + BigInt(i);
       const name = `${baseName}-seed${seed}`;
       zip = new Blob([zip, batch.add_rom(`${name}.${extension}`, seed) as BlobPart]);
-      if (save) zip = new Blob([zip, batch.add_file(`${name}.sav`, save) as BlobPart]);
+      if (save) zip = new Blob([zip, batch.add_file(`${name}.${save.extension}`, save.bytes) as BlobPart]);
       onProgress(i + 1);
       await new Promise((resolve) => setTimeout(resolve, 0)); // let the page show the progress
     }

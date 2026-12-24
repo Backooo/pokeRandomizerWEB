@@ -1,7 +1,5 @@
 pub const START_ADDRESS:u32  = 0x08000000;
 
-pub const GEN3_LEGENDARIES: [u16; 21] = [ 144, 145, 146, 150, 151, 243, 244, 245, 249, 250, 251, 377, 378, 379, 380, 381, 382, 383, 384, 385, 386];
-
 pub const RARE_CANDY: u16 = 68;
 
 pub const MAX_PC_ITEM_QUANTITY: u16 = 999;

@@ -1,7 +1,7 @@
 use rand::rngs::StdRng;
 
-use crate::gen3::constants::GEN3_LEGENDARIES;
-use crate::gen3::species_pool::SpeciesPool;
+use crate::bytes::read_u16;
+use crate::species_pool::{LEGENDARIES, SpeciesPool};
 
 pub mod starters;
 pub mod static_encounters;
@@ -10,24 +10,14 @@ pub mod wild_encounters;
 pub mod constants;
 pub mod item_generator;
 pub mod obedience;
+pub mod base_stats;
 pub mod save;
-pub mod species_pool;
 pub mod spoiler_log;
 pub mod text;
 
 pub trait HasSpecies {
     fn species(&self) -> u16;
     fn set_species(&mut self, species: u16);
-}
-
-/// Reads a little-endian `u16`, the byte order of every Gen 3 value.
-pub fn read_u16(rom: &[u8], offset: usize) -> u16 {
-    u16::from_le_bytes([rom[offset], rom[offset + 1]])
-}
-
-/// Writes `value` little-endian at `offset`, the byte order of every Gen 3 value.
-pub fn write_u16(rom: &mut [u8], offset: usize, value: u16) {
-    rom[offset..offset + 2].copy_from_slice(&value.to_le_bytes());
 }
 
 pub fn set_random<T: HasSpecies>(slots: &mut [T], pool: &SpeciesPool, rng: &mut StdRng) {
@@ -39,16 +29,15 @@ pub fn set_random<T: HasSpecies>(slots: &mut [T], pool: &SpeciesPool, rng: &mut 
 /// Internal IDs of the 21 legendaries and mythicals, via the ROM's Pokédex order table.
 pub fn read_legendary_ids(rom: &[u8], pokedex_order_offset: usize, pokemon_count: usize) -> Vec<u16> {
     (1..=pokemon_count as u16)
-        .filter(|&id| GEN3_LEGENDARIES.contains(&read_u16(rom, pokedex_order_offset + (id as usize - 1) * 2)))
+        .filter(|&id| LEGENDARIES.contains(&read_u16(rom, pokedex_order_offset + (id as usize - 1) * 2)))
         .collect()
 }
 
 pub fn read_valid_species(rom: &[u8], pokedex_order_offset: usize, pokemon_count: usize, ban_legendaries: bool) -> Vec<u16> {
     let mut result = Vec::new();
         for i in 1..=pokemon_count{
-            let byte_pos = pokedex_order_offset + (i-1)*2;
-            let dex_entry = u16::from_le_bytes(rom[byte_pos..byte_pos+2].try_into().unwrap());
-            if (1..=386).contains(&dex_entry) && (!ban_legendaries || !GEN3_LEGENDARIES.contains(&dex_entry))  {
+            let dex_entry = read_u16(rom, pokedex_order_offset + (i-1)*2);
+            if (1..=386).contains(&dex_entry) && (!ban_legendaries || !LEGENDARIES.contains(&dex_entry))  {
                 result.push(i as u16);
             }
         }

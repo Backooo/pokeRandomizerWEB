@@ -6,6 +6,8 @@
 //! stored rotated, so they are found by ID: 0 = SaveBlock2, 1–4 = SaveBlock1, 5–13 = PC boxes.
 //! The slot with the higher counter is the current save.
 
+use crate::bytes::{read_u16, read_u32};
+
 const SECTOR_SIZE: usize = 0x1000;
 const SECTOR_DATA_SIZE: usize = 3968;
 const SECTIONS_PER_SLOT: usize = 14;
@@ -66,16 +68,8 @@ pub struct Save {
     pub game: Game,
 }
 
-fn u16_at(bytes: &[u8], offset: usize) -> u16 {
-    u16::from_le_bytes([bytes[offset], bytes[offset + 1]])
-}
-
-fn u32_at(bytes: &[u8], offset: usize) -> u32 {
-    u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap())
-}
-
 fn checksum(data: &[u8]) -> u16 {
-    let sum = data.chunks_exact(4).fold(0u32, |sum, word| sum.wrapping_add(u32::from_le_bytes(word.try_into().unwrap())));
+    let sum = data.as_chunks::<4>().0.iter().fold(0u32, |sum, &word| sum.wrapping_add(u32::from_le_bytes(word)));
     ((sum >> 16) as u16).wrapping_add(sum as u16)
 }
 
@@ -90,16 +84,16 @@ impl Save {
             let mut counter = 0;
             for i in 0..SECTIONS_PER_SLOT {
                 let sector = slot + i * SECTOR_SIZE;
-                let id = u16_at(&bytes, sector + 0xFF4) as usize;
-                let stored = u16_at(&bytes, sector + 0xFF6);
-                if u32_at(&bytes, sector + 0xFF8) != SIGNATURE || id >= SECTIONS_PER_SLOT || sections[id] != usize::MAX {
+                let id = read_u16(&bytes, sector + 0xFF4) as usize;
+                let stored = read_u16(&bytes, sector + 0xFF6);
+                if read_u32(&bytes, sector + 0xFF8) != SIGNATURE || id >= SECTIONS_PER_SLOT || sections[id] != usize::MAX {
                     return None;
                 }
                 if checksum(&bytes[sector..sector + SECTOR_DATA_SIZE]) != stored {
                     return None;
                 }
                 sections[id] = sector;
-                counter = u32_at(&bytes, sector + 0xFFC);
+                counter = read_u32(&bytes, sector + 0xFFC);
             }
             Some((counter, sections))
         };
@@ -110,7 +104,7 @@ impl Save {
             (None, None) => return Err("No valid Gen 3 save found in this file."),
         };
         // SaveBlock2 0xAC: 0 in Ruby/Sapphire, 1 in FireRed/LeafGreen, a random key in Emerald
-        let game = match u32_at(&bytes, sections[0] + 0xAC) {
+        let game = match read_u32(&bytes, sections[0] + 0xAC) {
             0 => Game::RubySapphire,
             1 => Game::FireRedLeafGreen,
             _ => Game::Emerald,
@@ -146,7 +140,7 @@ impl Save {
     }
 
     fn key(&self) -> u32 {
-        self.game.encryption_key_offset().map_or(0, |o| u32_at(&self.bytes, self.sections[0] + o))
+        self.game.encryption_key_offset().map_or(0, |o| read_u32(&self.bytes, self.sections[0] + o))
     }
 
     pub fn money(&self) -> u32 {
@@ -207,7 +201,7 @@ impl Save {
 
 fn is_fainted(mon: &[u8]) -> bool {
     let is_egg = mon[MON_FLAGS] & 0b100 != 0;
-    !is_egg && u16_at(mon, MON_HP) == 0
+    !is_egg && read_u16(mon, MON_HP) == 0
 }
 
 #[cfg(test)]
@@ -238,7 +232,7 @@ mod tests {
             let mut sections = [0; SECTIONS_PER_SLOT];
             for i in 0..SECTIONS_PER_SLOT {
                 let sector = SLOTS[1] + i * SECTOR_SIZE;
-                sections[u16_at(&bytes, sector + 0xFF4) as usize] = sector;
+                sections[read_u16(&bytes, sector + 0xFF4) as usize] = sector;
             }
             Save { bytes, sections, game: Game::Emerald }
         }

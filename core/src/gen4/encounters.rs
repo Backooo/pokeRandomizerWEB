@@ -1,6 +1,7 @@
 //! Where Gen 4's wild species sit. Layouts from UPR-FVX (`Gen4RomHandler`, credited there to
 //! magical's pokemon-encounters scripts).
 
+use crate::bytes::{read_u16, read_u32};
 use crate::nds::NdsView;
 use crate::rom_registry::gen4::{Gen4Kind, Gen4RomInfo};
 use crate::tables::{Kind, Slot, Table, Width};
@@ -15,18 +16,6 @@ const HGSS_FILE_SIZE: usize = 196;
 const HGSS_SEA_SETS: [(Kind, usize); 5] =
     [(Kind::Surfing, 5), (Kind::RockSmash, 2), (Kind::Fishing, 5), (Kind::Fishing, 5), (Kind::Fishing, 5)];
 
-fn u16_at(rom: &[u8], offset: usize) -> u16 {
-    u16::from_le_bytes([rom[offset], rom[offset + 1]])
-}
-
-fn u32_at(rom: &[u8], offset: usize) -> u32 {
-    u32::from_le_bytes(rom[offset..offset + 4].try_into().unwrap())
-}
-
-fn file(info: &Gen4RomInfo, key: &str) -> Result<String, String> {
-    info.file(key).map(str::to_string).ok_or_else(|| format!("The ini has no {} file for {}.", key, info.name))
-}
-
 pub fn tables(view: NdsView, info: &Gen4RomInfo) -> Result<Vec<Table>, String> {
     if info.kind == Gen4Kind::HeartGoldSoulSilver { hgss(view, info) } else { dppt(view, info) }
 }
@@ -34,14 +23,14 @@ pub fn tables(view: NdsView, info: &Gen4RomInfo) -> Result<Vec<Table>, String> {
 fn dppt(view: NdsView, info: &Gen4RomInfo) -> Result<Vec<Table>, String> {
     let rom = view.bytes;
     let slot = |offset| Slot { offset, width: Width::U32 };
-    let valid = |offset| (1..=POKEMON_COUNT as u32).contains(&u32_at(rom, offset));
+    let valid = |offset| (1..=POKEMON_COUNT as u32).contains(&read_u32(rom, offset));
     let mut tables = Vec::new();
-    for member in view.narc_members(&file(info, "WildPokemon")?)? {
+    for member in view.narc_members(info.file("WildPokemon")?)? {
         if member.len() < DPPT_FILE_SIZE {
             continue;
         }
         let base = member.start;
-        if u32_at(rom, base) != 0 {
+        if read_u32(rom, base) != 0 {
             // 12 × (u32 level, u32 species) after the grass rate
             tables.push(Table { banned: None, kind: Kind::Grass, slots: (0..12).map(|i| slot(base + 8 + i * 8)).collect() });
             // swarm, day/night, radar and GBA-slot replacements; unused ones are 0
@@ -57,13 +46,13 @@ fn dppt(view: NdsView, info: &Gen4RomInfo) -> Result<Vec<Table>, String> {
         // surfing, an unused set, then old, good and super rod
         for set in [0, 2, 3, 4] {
             let start = base + DPPT_SEA_START + set * DPPT_SEA_SET_SIZE;
-            if u32_at(rom, start) != 0 {
+            if read_u32(rom, start) != 0 {
                 let kind = if set == 0 { Kind::Surfing } else { Kind::Fishing };
                 tables.push(Table { banned: None, kind, slots: (0..5).map(|j| slot(start + 8 + j * 8)).collect() });
             }
         }
     }
-    if let Some(path) = info.file("ExtraEncounters") {
+    if let Ok(path) = info.file("ExtraEncounters") {
         let members = view.narc_members(path)?;
         // Feebas (member 0), honey trees, Trophy Garden (8) and the Great Marsh (9, 10): u32 species lists
         let lists = [(0, 1)].into_iter().chain(info.honey_trees.iter().map(|&tree| (tree, 6))).chain([(8, 16), (9, 32), (10, 32)]);
@@ -86,14 +75,14 @@ fn hgss(view: NdsView, info: &Gen4RomInfo) -> Result<Vec<Table>, String> {
     let rom = view.bytes;
     let slot = |offset| Slot { offset, width: Width::U16 };
     // optional slots hold 0 when unused
-    let used = |offsets: Vec<usize>| -> Vec<Slot> { offsets.into_iter().filter(|&o| u16_at(rom, o) != 0).map(slot).collect() };
+    let used = |offsets: Vec<usize>| -> Vec<Slot> { offsets.into_iter().filter(|&o| read_u16(rom, o) != 0).map(slot).collect() };
     let mut tables = Vec::new();
     let special = |tables: &mut Vec<Table>, slots: Vec<Slot>| {
         if !slots.is_empty() {
             tables.push(Table { banned: None, kind: Kind::Special, slots });
         }
     };
-    for member in view.narc_members(&file(info, "WildPokemon")?)? {
+    for member in view.narc_members(info.file("WildPokemon")?)? {
         if member.len() < HGSS_FILE_SIZE {
             continue;
         }
@@ -118,7 +107,7 @@ fn hgss(view: NdsView, info: &Gen4RomInfo) -> Result<Vec<Table>, String> {
         special(&mut tables, used(vec![offset, offset + 2]));
         special(&mut tables, used(vec![offset + 4, offset + 6]));
     }
-    for (index, member) in view.narc_members(&file(info, "HeadbuttPokemon")?)?.into_iter().enumerate() {
+    for (index, member) in view.narc_members(info.file("HeadbuttPokemon")?)?.into_iter().enumerate() {
         // a 4-byte file has no trees; member 24 is an unused copy of Route 16
         if member.len() <= 4 || index == 24 {
             continue;
@@ -126,7 +115,7 @@ fn hgss(view: NdsView, info: &Gen4RomInfo) -> Result<Vec<Table>, String> {
         let offsets = (0..18).map(|i| member.start + 4 + i * 4).filter(|&o| o + 4 <= member.end).collect();
         special(&mut tables, used(offsets));
     }
-    let contest = view.file_range(view.file_by_path(&file(info, "BCCWilds")?)?);
+    let contest = view.file_range(view.file_by_path(info.file("BCCWilds")?)?);
     for block in [0, 80, 160, 240] {
         // Bug-Catching Contest: before the National Dex, then Tuesday, Thursday, Saturday
         let offsets = (0..10).map(|i| contest.start + block + i * 8).filter(|&o| o + 8 <= contest.end).collect();
@@ -148,7 +137,7 @@ mod tests {
             file[8 + i * 8..12 + i * 8].copy_from_slice(&(100 + i as u32).to_le_bytes());
         }
         file[100..104].copy_from_slice(&swarm.to_le_bytes());
-        file[204 + 0..208].copy_from_slice(&surf_rate.to_le_bytes());
+        file[204..208].copy_from_slice(&surf_rate.to_le_bytes());
         file
     }
 

@@ -1,3 +1,5 @@
+use crate::bytes::find_unique;
+
 /// Start of the obedience routine's species checks (Emerald, FRLG):
 /// `movs r1, #0xCD; lsls r1, r1, #1` (410, Deoxys) `; cmp r0, r1`, followed by a `beq`.
 const DEOXYS_CHECK: [u8; 6] = [0xCD, 0x21, 0x49, 0x00, 0x88, 0x42];
@@ -32,8 +34,7 @@ const THUMB_B: u8 = 0xE0; // unconditional branch, same offset field as the cond
 pub fn patch_frlg_kanto_dex_evolutions(rom: &mut [u8]) -> usize {
     let mut patched = 0;
     for (pattern, jump) in KANTO_DEX_CHECKS {
-        let mut found = rom.windows(pattern.len()).enumerate().filter(|(_, w)| *w == pattern).map(|(i, _)| i);
-        if let (Some(pos), None) = (found.next(), found.next()) {
+        if let Some(pos) = find_unique(rom, &pattern) {
             rom[pos..pos + 2].copy_from_slice(&THUMB_NOP);
             rom[pos + 2..pos + 4].copy_from_slice(&[jump, THUMB_B]);
             patched += 1;

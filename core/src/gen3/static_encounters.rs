@@ -1,13 +1,13 @@
 use rand::rngs::StdRng;
-use crate::gen3::species_pool::SpeciesPool;
-use crate::gen3::{read_u16, write_u16};
+use crate::species_pool::SpeciesPool;
+use crate::bytes::{read_u16, write_u16};
 
 pub struct StaticEncounter {
     pub name: String,
     pub species_offsets: Vec<usize>,
 }
 
-pub fn randomize_static_encounter(rom : &mut Vec<u8>, encounter: &StaticEncounter, pool: &SpeciesPool, rng: &mut StdRng) {
+pub fn randomize_static_encounter(rom: &mut [u8], encounter: &StaticEncounter, pool: &SpeciesPool, rng: &mut StdRng) {
     let original = encounter.species_offsets.first().map_or(0, |&offset| read_u16(rom, offset));
     let species = pool.pick(original, rng);
     for &offset in &encounter.species_offsets {
@@ -15,7 +15,7 @@ pub fn randomize_static_encounter(rom : &mut Vec<u8>, encounter: &StaticEncounte
     }
 }
 
-pub fn randomize_static_encounters(rom : &mut Vec<u8>, encounters: &[StaticEncounter], pool: &SpeciesPool, rng: &mut StdRng) {
+pub fn randomize_static_encounters(rom: &mut [u8], encounters: &[StaticEncounter], pool: &SpeciesPool, rng: &mut StdRng) {
     for encounter in encounters {
         randomize_static_encounter(rom, encounter, pool, rng);
     }
@@ -44,7 +44,7 @@ mod tests {
         let first = species_at(&rom, 10);
         assert_eq!(species_at(&rom, 100), first, "all offsets of one static encounter must get the same species");
         assert_eq!(species_at(&rom, 250), first, "all offsets of one static encounter must get the same species");
-        assert!(first >= 1 && first < 387);
+        assert!((1..387).contains(&first));
     }
 
     #[test]
@@ -56,7 +56,7 @@ mod tests {
         randomize_static_encounter(&mut rom, &encounter, &all_species(), &mut rng);
 
         let species = species_at(&rom, 5);
-        assert!(species >= 1 && species < 387);
+        assert!((1..387).contains(&species));
     }
 
     #[test]
@@ -96,7 +96,7 @@ mod tests {
 
         for offset in [0usize, 10, 20] {
             let species = species_at(&rom, offset);
-            assert!(species >= 1 && species < 387, "encounter at offset {} was not randomized", offset);
+            assert!((1..387).contains(&species), "encounter at offset {} was not randomized", offset);
         }
     }
 }

@@ -6,17 +6,14 @@ pub mod encounters;
 use rand::{SeedableRng, rngs::StdRng};
 
 use crate::Options;
-use crate::gen3::species_pool::SpeciesPool;
-use crate::nds::{NdsRom, NdsView};
+use crate::bytes::{find_unique, read_u16, write_u16};
+use crate::nds::NdsRom;
+use crate::nds::pokemon::randomize_statics;
 use crate::rom_registry::gen4::{Gen4Kind, Gen4RomInfo};
+use crate::species_pool::SpeciesPool;
 use crate::tables::randomize_tables;
 
 pub const POKEMON_COUNT: u16 = 493;
-/// Legendaries and mythicals by National Dex number, which Gen 4 uses as species IDs.
-pub const LEGENDARIES: [u16; 35] = [
-    144, 145, 146, 150, 151, 243, 244, 245, 249, 250, 251, 377, 378, 379, 380, 381, 382, 383, 384, 385, 386,
-    480, 481, 482, 483, 484, 485, 486, 487, 488, 489, 490, 491, 492, 493,
-];
 /// In the ARM9 of HGSS, the starter table ends 13 bytes before this code (UPR-FVX `hgssStarterCodeSuffix`).
 const HGSS_STARTER_SUFFIX: [u8; 8] = [0x03, 0x03, 0x1A, 0x12, 0x01, 0x23, 0x00, 0x00];
 /// The HGSS starter overlay plays the starters' cries from 3 × u32 species after this (`starterCriesPrefix`).
@@ -25,42 +22,8 @@ const HGSS_CRIES_PREFIX: [u8; 32] = [
     0x00, 0xE0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xE0, 0x00, 0x00, 0x00, 0x00, 0x02, 0x00,
 ];
 
-fn u16_at(bytes: &[u8], offset: usize) -> u16 {
-    u16::from_le_bytes([bytes[offset], bytes[offset + 1]])
-}
-
-fn write_u16(bytes: &mut [u8], offset: usize, value: u16) {
-    bytes[offset..offset + 2].copy_from_slice(&value.to_le_bytes());
-}
-
-fn find_unique(haystack: &[u8], needle: &[u8]) -> Option<usize> {
-    let mut found = haystack.windows(needle.len()).enumerate().filter(|(_, w)| *w == needle).map(|(i, _)| i);
-    match (found.next(), found.next()) {
-        (Some(position), None) => Some(position),
-        _ => None,
-    }
-}
-
-fn file<'a>(info: &'a Gen4RomInfo, key: &str) -> Result<&'a str, String> {
-    info.file(key).ok_or_else(|| format!("The ini has no {} file for {}.", key, info.name))
-}
-
 pub fn species_pool(rom: &[u8], info: &Gen4RomInfo, options: &Options) -> Result<SpeciesPool, String> {
-    let species = (1..=POKEMON_COUNT).filter(|s| !(options.ban_legendaries && LEGENDARIES.contains(s))).collect();
-    let totals = if options.similar_strength {
-        let view = NdsView { bytes: rom };
-        let members = view.narc_members(file(info, "PokemonStats")?)?;
-        // one member per species: HP, Attack, Defense, Speed, Sp. Atk, Sp. Def come first
-        let totals = (0..=POKEMON_COUNT as usize)
-            .map(|i| members.get(i).and_then(|m| rom.get(m.start..m.start + 6)).map(|s| s.iter().map(|&b| b as u16).sum()))
-            .collect::<Option<Vec<u16>>>()
-            .ok_or("The base stats table is shorter than 493 Pokémon.")?;
-        Some(totals)
-    } else {
-        None
-    };
-    let legendaries = options.legendaries_stay_legendary.then(|| LEGENDARIES.to_vec());
-    Ok(SpeciesPool::new(species, totals, legendaries))
+    crate::nds::pokemon::species_pool(rom, info.file("PokemonStats")?, POKEMON_COUNT, options)
 }
 
 /// Same order as Gen 3: wild, starters, statics, trainers, all from one RNG.
@@ -78,7 +41,7 @@ pub fn randomize(rom: Vec<u8>, seed: u64, options: &Options, info: &Gen4RomInfo,
         }
     }
     if options.randomize_static_encounters {
-        randomize_statics(&mut nds, info, pool, &mut rng)?;
+        randomize_statics(&mut nds, info.file("Scripts")?, &info.statics, pool, &mut rng)?;
     }
     if options.randomize_trainer_battles {
         randomize_trainers(&mut nds, info, pool, &mut rng)?;
@@ -94,7 +57,7 @@ fn randomize_overlay_starters(nds: &mut NdsRom, overlay: u32, offset: usize, poo
     }
     for i in 0..3 {
         let position = offset + i * 4;
-        let species = pool.pick(u16_at(&data, position), rng);
+        let species = pool.pick(read_u16(&data, position), rng);
         write_u16(&mut data, position, species);
     }
     nds.write_overlay(overlay, &data)
@@ -108,7 +71,7 @@ fn randomize_hgss_starters(nds: &mut NdsRom, cries_overlay: u32, pool: &SpeciesP
         .ok_or("Couldn't find the HeartGold/SoulSilver starters in the ARM9.")?;
     let mut starters = [0u16; 3];
     for (i, starter) in starters.iter_mut().enumerate() {
-        *starter = pool.pick(u16_at(&arm9, table + i * 4), rng);
+        *starter = pool.pick(read_u16(&arm9, table + i * 4), rng);
         write_u16(&mut arm9, table + i * 4, *starter);
     }
     nds.write_arm9(&arm9, raw_prefix)?;
@@ -125,37 +88,13 @@ fn randomize_hgss_starters(nds: &mut NdsRom, cries_overlay: u32, pool: &SpeciesP
     Ok(())
 }
 
-/// Each static encounter writes one new species to all its script offsets and resets its forme.
-fn randomize_statics(nds: &mut NdsRom, info: &Gen4RomInfo, pool: &SpeciesPool, rng: &mut StdRng) -> Result<(), String> {
-    let scripts = nds.view().narc_members(file(info, "Scripts")?)?;
-    let at = |(member, offset): (u16, usize), len: usize| {
-        let range = scripts.get(member as usize)?;
-        (range.start + offset + len <= range.end).then_some(range.start + offset)
-    };
-    for encounter in &info.statics {
-        let Some(first) = at(encounter.species[0], 2) else { continue };
-        let species = pool.pick(u16_at(&nds.bytes, first), rng);
-        for &entry in &encounter.species {
-            if let Some(position) = at(entry, 2) {
-                write_u16(&mut nds.bytes, position, species);
-            }
-        }
-        for &entry in &encounter.forme {
-            if let Some(position) = at(entry, 1) {
-                nds.bytes[position] = 0;
-            }
-        }
-    }
-    Ok(())
-}
-
 /// `trpoke` holds each trainer's team back to back: difficulty, ability/gender, `u16` level,
 /// species (low 9 bits) with the forme above, then an item and 4 moves if the `trdata` flags say
 /// so, plus 2 more bytes outside Diamond/Pearl.
 fn randomize_trainers(nds: &mut NdsRom, info: &Gen4RomInfo, pool: &SpeciesPool, rng: &mut StdRng) -> Result<(), String> {
     let view = nds.view();
-    let trainers = view.narc_members(file(info, "TrainerData")?)?;
-    let teams = view.narc_members(file(info, "TrainerPokemon")?)?;
+    let trainers = view.narc_members(info.file("TrainerData")?)?;
+    let teams = view.narc_members(info.file("TrainerPokemon")?)?;
     let tail = if info.kind == Gen4Kind::DiamondPearl { 0 } else { 2 };
     let mut species_fields = Vec::new();
     for (trainer, team) in trainers.iter().zip(&teams).skip(1) {
@@ -218,9 +157,9 @@ mod tests {
         let pool = SpeciesPool::uniform(vec![400]);
         randomize_trainers(&mut rom, info, &pool, &mut StdRng::seed_from_u64(1)).unwrap();
         let teams = rom.view().narc_members(info.file("TrainerPokemon").unwrap()).unwrap();
-        assert_eq!(u16_at(&rom.bytes, teams[1].start + 4), 400, "forme bits cleared with the new species");
-        assert_eq!(u16_at(&rom.bytes, teams[2].start + 4), 400);
-        assert_eq!(u16_at(&rom.bytes, teams[2].start + 8 + 4), 400, "Platinum entries are 8 bytes long");
+        assert_eq!(read_u16(&rom.bytes, teams[1].start + 4), 400, "forme bits cleared with the new species");
+        assert_eq!(read_u16(&rom.bytes, teams[2].start + 4), 400);
+        assert_eq!(read_u16(&rom.bytes, teams[2].start + 8 + 4), 400, "Platinum entries are 8 bytes long");
     }
 
     #[test]
@@ -230,7 +169,7 @@ mod tests {
         randomize_overlay_starters(&mut rom, info.starter_overlay, info.starter_offset.unwrap(), &pool, &mut StdRng::seed_from_u64(1)).unwrap();
         let overlay = rom.view().overlay(info.starter_overlay).unwrap();
         for i in 0..3 {
-            assert_eq!(u16_at(&overlay, 0x1BC0 + i * 4), 1);
+            assert_eq!(read_u16(&overlay, 0x1BC0 + i * 4), 1);
         }
         assert!(crate::nds::is_nds(&rom.bytes));
     }

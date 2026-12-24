@@ -1,8 +1,8 @@
 use rand::rngs::StdRng;
-use crate::gen3::species_pool::SpeciesPool;
-use crate::gen3::{read_u16, write_u16};
+use crate::species_pool::SpeciesPool;
+use crate::bytes::{read_u16, write_u16};
 
-pub fn randomize_starters(rom: &mut Vec<u8>, offset: usize, pool: &SpeciesPool, rng: &mut StdRng) {
+pub fn randomize_starters(rom: &mut [u8], offset: usize, pool: &SpeciesPool, rng: &mut StdRng) {
     for i in 0..3 {
         let pos = offset + i * 2;
         let species = pool.pick(read_u16(rom, pos), rng);
@@ -20,7 +20,7 @@ pub fn starter_offsets(offset: usize, is_frlg: bool) -> [usize; 3] {
 /// 5 bytes after its own species, each script names the rival's pick: the next starter.
 const FRLG_RIVAL_PICK_OFFSET: usize = 5;
 
-pub fn randomize_frlg_starters(rom: &mut Vec<u8>, offset: usize, pool: &SpeciesPool, rng: &mut StdRng) {
+pub fn randomize_frlg_starters(rom: &mut [u8], offset: usize, pool: &SpeciesPool, rng: &mut StdRng) {
     let starters: Vec<u16> =
         FRLG_STARTER_OFFSETS.iter().map(|ball| pool.pick(read_u16(rom, offset + ball), rng)).collect();
     for (i, ball_offset) in FRLG_STARTER_OFFSETS.iter().enumerate() {
@@ -51,7 +51,7 @@ mod tests {
 
             for slot in 0..3 {
                 let species = species_at(&rom, 10 + slot * 2);
-                assert!(species >= 1 && species < 387, "species {} out of valid range 1..387", species);
+                assert!((1..387).contains(&species), "species {} out of valid range 1..387", species);
             }
         }
     }

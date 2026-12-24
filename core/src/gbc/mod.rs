@@ -7,15 +7,13 @@ use std::collections::HashSet;
 use rand::{SeedableRng, rngs::StdRng};
 
 use crate::Options;
-use crate::gen3::species_pool::SpeciesPool;
+use crate::species_pool::{LEGENDARIES, SpeciesPool};
 use crate::rom_registry::gbc::GbcRomInfo;
 use crate::tables::{Kind, Slot, Table, Width, randomize_tables};
 
 const BANK_SIZE: usize = 0x4000;
 /// Largest Game Boy Color cartridge UPR accepts.
 pub const MAX_ROM_SIZE: usize = 0x20_0000;
-const GEN1_LEGENDARIES: [u8; 5] = [144, 145, 146, 150, 151];
-const GEN2_LEGENDARIES: [u8; 11] = [144, 145, 146, 150, 151, 243, 244, 245, 249, 250, 251];
 const MAROWAK: u8 = 105;
 const PIKACHU: u8 = 25;
 /// Pokémon Tower's maps in Gen 1, where a wild Marowak would be the ghost.
@@ -51,12 +49,12 @@ pub fn species_pool(rom: &[u8], info: &GbcRomInfo, options: &Options) -> Result<
     } else {
         ((1..=251).collect(), Box::new(|i| i as u8))
     };
-    let legendaries: &[u8] = if info.generation == 1 { &GEN1_LEGENDARIES } else { &GEN2_LEGENDARIES };
+    let legendary = |id: u16| LEGENDARIES.contains(&(dex(id) as u16));
     let max_dex = if info.generation == 1 { 151 } else { 251 };
     let species: Vec<u16> = ids
         .iter()
         .copied()
-        .filter(|&id| (1..=max_dex).contains(&dex(id)) && !(options.ban_legendaries && legendaries.contains(&dex(id))))
+        .filter(|&id| (1..=max_dex).contains(&dex(id)) && !(options.ban_legendaries && legendary(id)))
         .collect();
     let totals = if options.similar_strength {
         let mut totals = vec![0u16; *ids.last().unwrap_or(&0) as usize + 1];
@@ -80,7 +78,7 @@ pub fn species_pool(rom: &[u8], info: &GbcRomInfo, options: &Options) -> Result<
     };
     let legendary_ids = options
         .legendaries_stay_legendary
-        .then(|| ids.iter().copied().filter(|&id| legendaries.contains(&dex(id))).collect());
+        .then(|| ids.iter().copied().filter(|&id| legendary(id)).collect());
     Ok(SpeciesPool::new(species, totals, legendary_ids))
 }
 
@@ -219,12 +217,6 @@ fn trainer_species(rom: &[u8], info: &GbcRomInfo) -> Result<Vec<usize>, String> 
     Ok(fields)
 }
 
-/// The header's global checksum: the sum of every byte except the two that hold it.
-fn fix_global_checksum(rom: &mut [u8]) {
-    let sum = rom.iter().enumerate().filter(|(i, _)| *i != 0x14E && *i != 0x14F).fold(0u16, |s, (_, &b)| s.wrapping_add(b as u16));
-    rom[0x14E..0x150].copy_from_slice(&sum.to_be_bytes());
-}
-
 pub fn randomize(mut rom: Vec<u8>, seed: u64, options: &Options, info: &GbcRomInfo, pool: &SpeciesPool) -> Result<Vec<u8>, String> {
     let mut rng = StdRng::seed_from_u64(seed);
     let pick_byte = |rom: &[u8], offset: usize, rng: &mut StdRng| -> Result<u8, String> { Ok(pool.pick(byte(rom, offset)? as u16, rng) as u8) };
@@ -267,7 +259,8 @@ pub fn randomize(mut rom: Vec<u8>, seed: u64, options: &Options, info: &GbcRomIn
             rom[field] = pick_byte(&rom, field, &mut rng)?;
         }
     }
-    fix_global_checksum(&mut rom);
+    // the header's global checksum stays as it was: it tells same-titled languages apart (Gen 1),
+    // and real hardware ignores it
     Ok(rom)
 }
 
@@ -282,13 +275,6 @@ mod tests {
         rom[0x0100..0x0102].copy_from_slice(&0x0200u16.to_le_bytes()); // bank 0 pointer
         assert_eq!(read_pointer(&rom, 0x8000).unwrap(), 0x8123);
         assert_eq!(read_pointer(&rom, 0x0100).unwrap(), 0x0200);
-    }
-
-    #[test]
-    fn the_global_checksum_skips_its_own_bytes() {
-        let mut rom = vec![1u8; 0x200];
-        fix_global_checksum(&mut rom);
-        assert_eq!(u16::from_be_bytes([rom[0x14E], rom[0x14F]]), 0x200 - 2);
     }
 
     #[test]

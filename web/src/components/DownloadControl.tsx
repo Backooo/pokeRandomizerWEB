@@ -80,13 +80,13 @@ export function DownloadControl({
                 disabled={disabled}
                 aria-describedby="save-label"
               >
-                Choose .sav file
+                Choose save file
               </button>
             )}
             <input
               ref={inputRef}
               type="file"
-              accept=".sav"
+              accept=".sav,.dsv"
               className="download__input"
               tabIndex={-1}
               aria-hidden="true"

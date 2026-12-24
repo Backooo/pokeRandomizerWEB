@@ -5,8 +5,11 @@
 
 pub mod blz;
 pub mod narc;
+pub mod pokemon;
 
 use std::ops::Range;
+
+use crate::bytes::{read_u16, read_u32};
 
 const HEADER_CRC: usize = 0x15E;
 const ARM9_OFFSET: usize = 0x20;
@@ -40,14 +43,6 @@ pub fn is_nds(bytes: &[u8]) -> bool {
     bytes.len() >= 0x200 && crc16(&bytes[..HEADER_CRC]) == u16::from_le_bytes([bytes[HEADER_CRC], bytes[HEADER_CRC + 1]])
 }
 
-fn u16_at(bytes: &[u8], offset: usize) -> u16 {
-    u16::from_le_bytes([bytes[offset], bytes[offset + 1]])
-}
-
-fn u32_at(bytes: &[u8], offset: usize) -> u32 {
-    u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap())
-}
-
 /// Read access to a DS ROM without owning (or copying) its bytes.
 #[derive(Clone, Copy)]
 pub struct NdsView<'a> {
@@ -67,14 +62,14 @@ impl<'a> NdsView<'a> {
     /// File ID for a path like `fielddata/encountdata/d_enc_data.narc` or `a/0/3/7`.
     pub fn file_id(&self, path: &str) -> Option<u16> {
         let bytes = self.bytes;
-        let fnt = u32_at(bytes, FNT_OFFSET) as usize;
+        let fnt = read_u32(bytes, FNT_OFFSET) as usize;
         let parts: Vec<&str> = path.split('/').collect();
         let mut directory = 0usize;
         'parts: for (i, part) in parts.iter().enumerate() {
             let last = i + 1 == parts.len();
             let entry = fnt + directory * 8;
-            let mut pos = fnt + u32_at(bytes, entry) as usize;
-            let mut file_id = u16_at(bytes, entry + 4);
+            let mut pos = fnt + read_u32(bytes, entry) as usize;
+            let mut file_id = read_u16(bytes, entry + 4);
             loop {
                 let kind = *bytes.get(pos)?;
                 pos += 1;
@@ -85,7 +80,7 @@ impl<'a> NdsView<'a> {
                 let name = bytes.get(pos..pos + len)?;
                 pos += len;
                 if kind & 0x80 != 0 {
-                    let id = u16_at(bytes, pos);
+                    let id = read_u16(bytes, pos);
                     pos += 2;
                     if !last && name == part.as_bytes() {
                         directory = id.checked_sub(FIRST_DIRECTORY_ID)? as usize;
@@ -108,8 +103,8 @@ impl<'a> NdsView<'a> {
 
     /// Where a file's bytes sit in the ROM.
     pub fn file_range(&self, id: u16) -> Range<usize> {
-        let entry = u32_at(self.bytes, FAT_OFFSET) as usize + id as usize * 8;
-        u32_at(self.bytes, entry) as usize..u32_at(self.bytes, entry + 4) as usize
+        let entry = read_u32(self.bytes, FAT_OFFSET) as usize + id as usize * 8;
+        read_u32(self.bytes, entry) as usize..read_u32(self.bytes, entry + 4) as usize
     }
 
     pub fn file(&self, id: u16) -> &'a [u8] {
@@ -124,8 +119,8 @@ impl<'a> NdsView<'a> {
     }
 
     fn overlay_entry(&self, overlay: u32) -> Result<usize, String> {
-        let table = u32_at(self.bytes, OVERLAY_TABLE_OFFSET) as usize;
-        let count = u32_at(self.bytes, OVERLAY_TABLE_SIZE) as usize / OVERLAY_ENTRY_SIZE;
+        let table = read_u32(self.bytes, OVERLAY_TABLE_OFFSET) as usize;
+        let count = read_u32(self.bytes, OVERLAY_TABLE_SIZE) as usize / OVERLAY_ENTRY_SIZE;
         if overlay as usize >= count {
             return Err(format!("Overlay {} is missing from this ROM.", overlay));
         }
@@ -135,8 +130,8 @@ impl<'a> NdsView<'a> {
     /// An ARM9 overlay's contents, decompressed if the overlay table says it is compressed.
     pub fn overlay(&self, overlay: u32) -> Result<Vec<u8>, String> {
         let entry = self.overlay_entry(overlay)?;
-        let file = self.file(u32_at(self.bytes, entry + 0x18) as u16);
-        let info = u32_at(self.bytes, entry + 0x1C);
+        let file = self.file(read_u32(self.bytes, entry + 0x18) as u16);
+        let info = read_u32(self.bytes, entry + 0x1C);
         let (compressed_size, flag) = ((info & 0xFF_FFFF) as usize, info >> 24);
         // UPR's rule: compressed only if flagged and the stored size matches the file
         if flag & 1 != 0 && compressed_size != 0 && compressed_size == file.len() {
@@ -147,8 +142,8 @@ impl<'a> NdsView<'a> {
     }
 
     fn arm9_range(&self) -> Range<usize> {
-        let start = u32_at(self.bytes, ARM9_OFFSET) as usize;
-        start..start + u32_at(self.bytes, ARM9_SIZE) as usize
+        let start = read_u32(self.bytes, ARM9_OFFSET) as usize;
+        start..start + read_u32(self.bytes, ARM9_SIZE) as usize
     }
 
     /// The ARM9 binary, decompressed if needed, plus the raw prefix length when it was compressed.
@@ -190,7 +185,7 @@ impl NdsRom {
             range.start
         } else {
             // after everything in use, with a gap for the download-play signature some ROMs keep there
-            let used = u32_at(&self.bytes, USED_ROM_SIZE) as usize;
+            let used = read_u32(&self.bytes, USED_ROM_SIZE) as usize;
             let start = (used + 0x88).next_multiple_of(0x200);
             let end = start + data.len();
             if self.bytes.len() < end {
@@ -203,7 +198,7 @@ impl NdsRom {
             start
         };
         self.bytes[start..start + data.len()].copy_from_slice(data);
-        let entry = u32_at(&self.bytes, FAT_OFFSET) as usize + id as usize * 8;
+        let entry = read_u32(&self.bytes, FAT_OFFSET) as usize + id as usize * 8;
         self.set_u32(entry, start as u32);
         self.set_u32(entry + 4, (start + data.len()) as u32);
         self.fix_header_crc();
@@ -217,7 +212,7 @@ impl NdsRom {
     /// Stores an overlay uncompressed and clears its compression flag, so the game loads it as is.
     pub fn write_overlay(&mut self, overlay: u32, data: &[u8]) -> Result<(), String> {
         let entry = self.view().overlay_entry(overlay)?;
-        let id = u32_at(&self.bytes, entry + 0x18) as u16;
+        let id = read_u32(&self.bytes, entry + 0x18) as u16;
         self.replace_file(id, data);
         self.set_u32(entry + 0x1C, 0);
         Ok(())
@@ -243,8 +238,8 @@ impl NdsRom {
             .position(|w| w == NITROCODE)
             .ok_or("No NitroSDK module parameters in the ARM9.")?;
         let end_field = range.start + params - 8;
-        let ram = u32_at(&self.bytes, ARM9_RAM_ADDRESS);
-        if u32_at(&self.bytes, end_field) != ram + range.len() as u32 {
+        let ram = read_u32(&self.bytes, ARM9_RAM_ADDRESS);
+        if read_u32(&self.bytes, end_field) != ram + range.len() as u32 {
             return Err("The ARM9 module parameters don't match its size.".into());
         }
         // our compressor is a little worse than Nintendo's, so the ARM9 may need more room
@@ -272,14 +267,14 @@ impl NdsRom {
         let shift = |value: u32| if value as usize >= at { value + amount as u32 } else { value };
         // arm7, FNT, FAT, both overlay tables, banner, used ROM size
         for field in [0x30, 0x40, 0x48, 0x50, 0x58, 0x68, USED_ROM_SIZE] {
-            let value = u32_at(&self.bytes, field);
+            let value = read_u32(&self.bytes, field);
             if value != 0 {
                 self.set_u32(field, shift(value));
             }
         }
-        let (fat, fat_size) = (u32_at(&self.bytes, FAT_OFFSET) as usize, u32_at(&self.bytes, 0x4C) as usize);
+        let (fat, fat_size) = (read_u32(&self.bytes, FAT_OFFSET) as usize, read_u32(&self.bytes, 0x4C) as usize);
         for entry in (fat..fat + fat_size).step_by(4) {
-            let value = u32_at(&self.bytes, entry);
+            let value = read_u32(&self.bytes, entry);
             self.set_u32(entry, shift(value));
         }
         while (0x20000usize << self.bytes[DEVICE_CAPACITY]) < self.bytes.len() {
@@ -501,9 +496,9 @@ mod tests {
         }
         rom.write_arm9(&code, prefix).unwrap();
         assert!(is_nds(&rom.bytes));
-        let new_size = u32_at(&rom.bytes, ARM9_SIZE);
-        let start = u32_at(&rom.bytes, ARM9_OFFSET) as usize;
-        assert_eq!(u32_at(&rom.bytes, start + params + 0x14), 0x0200_0000 + new_size, "module params track the size");
+        let new_size = read_u32(&rom.bytes, ARM9_SIZE);
+        let start = read_u32(&rom.bytes, ARM9_OFFSET) as usize;
+        assert_eq!(read_u32(&rom.bytes, start + params + 0x14), 0x0200_0000 + new_size, "module params track the size");
         let (again, _) = rom.view().arm9().unwrap();
         code[params + 0x14..params + 0x18].copy_from_slice(&(0x0200_0000 + new_size).to_le_bytes());
         assert!(again == code, "the ARM9 must read back as written, apart from the size field");

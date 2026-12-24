@@ -5,7 +5,7 @@ use std::collections::HashSet;
 
 use rand::rngs::StdRng;
 
-use crate::gen3::species_pool::SpeciesPool;
+use crate::species_pool::SpeciesPool;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Width {

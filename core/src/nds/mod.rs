@@ -4,6 +4,7 @@
 //! ROM and its FAT entry follows, so nothing else in the ROM shifts.
 
 pub mod blz;
+pub mod lz;
 pub mod narc;
 pub mod pokemon;
 

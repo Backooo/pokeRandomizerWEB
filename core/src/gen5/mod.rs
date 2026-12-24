@@ -8,7 +8,7 @@ use rand::{SeedableRng, rngs::StdRng};
 use crate::Options;
 use crate::bytes::{find_unique, read_u16, write_u16};
 use crate::nds::pokemon::randomize_statics;
-use crate::nds::{NdsRom, NdsView};
+use crate::nds::{NdsRom, NdsView, lz, narc};
 use crate::species_pool::SpeciesPool;
 use crate::rom_registry::gen5::{Gen5Kind, Gen5RomInfo};
 use crate::tables::{Kind, Slot, Table, Width, randomize_tables};
@@ -120,7 +120,34 @@ fn randomize_starters(nds: &mut NdsRom, info: &Gen5RomInfo, pool: &SpeciesPool, 
             }
         }
     }
+    replace_starter_graphics(nds, info, chosen);
     Ok(())
+}
+
+/// Sprites per species in the Pokémon graphics NARC: the front sprite comes first, the palette 18th.
+const GRAPHICS_PER_SPECIES: usize = 20;
+const PALETTE: usize = 18;
+
+/// UPR-FVX `replaceStarterFiles`: the selection screen keeps its own copy of each starter's
+/// palette (member `2 * i`) and uncompressed front sprite (member `12 + i`). Cosmetic, so it
+/// changes nothing unless every piece is there.
+fn replace_starter_graphics(nds: &mut NdsRom, info: &Gen5RomInfo, starters: [u16; 3]) -> Option<()> {
+    let view = nds.view();
+    let id = view.file_by_path(info.file("StarterGraphics").ok()?).ok()?;
+    let narc = view.file(id);
+    let mut members: Vec<Vec<u8>> = narc::members(narc).ok()?.into_iter().map(|range| narc[range].to_vec()).collect();
+    let graphics = view.file(view.file_by_path(info.file("PokemonGraphics").ok()?).ok()?);
+    let sprites = narc::members(graphics).ok()?;
+    for (i, &species) in starters.iter().enumerate() {
+        let first = species as usize * GRAPHICS_PER_SPECIES;
+        let palette = graphics[sprites.get(first + PALETTE)?.clone()].to_vec();
+        let picture = lz::decompress(&graphics[sprites.get(first)?.clone()]).ok()?;
+        *members.get_mut(2 * i)? = palette;
+        *members.get_mut(12 + i)? = picture;
+    }
+    let rebuilt = narc::rebuild(narc, &members).ok()?;
+    nds.replace_file(id, &rebuilt);
+    Some(())
 }
 
 /// `trpoke` entries: difficulty, ability/gender, `u16` level, `u16` species, `u16` forme, then an
@@ -211,5 +238,27 @@ mod tests {
         let overlay = rom.view().overlay(223).unwrap();
         let cry = info.starter_cry_prefix.len();
         assert_eq!([read_u16(&overlay, cry), read_u16(&overlay, cry + 2), read_u16(&overlay, cry + 4)], [25; 3]);
+    }
+
+    #[test]
+    fn the_selection_screen_gets_the_new_starters_palettes_and_sprites() {
+        let info = lookup_rom("IRBO", 0).unwrap();
+        let mut graphics = vec![vec![0u8; 4]; 26 * GRAPHICS_PER_SPECIES];
+        graphics[25 * GRAPHICS_PER_SPECIES] = vec![0x10, 3, 0, 0, 0, 7, 8, 9]; // LZ10, three literals
+        graphics[25 * GRAPHICS_PER_SPECIES + PALETTE] = vec![0xAA; 40];
+        let mut builder = Builder::new();
+        builder.files.push((info.file("StarterGraphics").unwrap().into(), narc::build(&vec![vec![1u8; 4]; 15])));
+        builder.files.push((info.file("PokemonGraphics").unwrap().into(), narc::build(&graphics)));
+        let mut rom = NdsRom::new(builder.build()).unwrap();
+
+        replace_starter_graphics(&mut rom, info, [25, 25, 25]).unwrap();
+        let view = rom.view();
+        let narc_bytes = view.file(view.file_by_path(info.file("StarterGraphics").unwrap()).unwrap());
+        let members = narc::members(narc_bytes).unwrap();
+        for i in 0..3 {
+            assert_eq!(&narc_bytes[members[2 * i].clone()], &[0xAA; 40][..]);
+            assert_eq!(&narc_bytes[members[12 + i].clone()], &[7, 8, 9]);
+        }
+        assert_eq!(&narc_bytes[members[1].clone()], &[1; 4], "other members stay");
     }
 }

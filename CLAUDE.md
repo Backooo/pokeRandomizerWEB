@@ -334,8 +334,13 @@ Gen 1/2/4/5 follow the same order in their own `randomize`.
   `TrainerNamesTextOffset` (index = trainer), `TrainerClassesTextOffset`, `MapNamesTextOffset`;
   map headers in the ARM9 at `MapTableARM9Offset`, 24 bytes each (count from `MapTableFile`
   size / 16): name index at 18, wild set `u16` at 14 (DPPt) or byte 0 (HGSS).
-- **Not done:** the starter screen text and the rivals' lines (need text writing), Rare
-  Candies, save tools. Checked on synthetic ROM images only.
+- **Starter text:** the selection screen (`StarterScreenTextOffset`) names starter i in string
+  i + 1 (HGSS also i + 4), DPPt with its Pokédex category (`PokedexSpeciesTextOffset`). UPR
+  writes English sentences there; we swap only the name (and category) code sequences, taken
+  from the ROM's own name lists, so every language works (`nds::text::replace_all`). The file
+  is written back uncompressed under its own key and the text NARC rebuilt. HGSS keeps the type
+  word; DP's lake and Pt's Route 201 rival lines (UPR rewrites them in English) stay.
+- **Not done:** Rare Candies, save tools. Checked on synthetic ROM images only.
 
 ## 5c. Gen 5 knowledge (from UPR-FVX `Gen5RomHandler`; unverified on ROMs)
 
@@ -368,6 +373,11 @@ Gen 1/2/4/5 follow the same order in their own `randomize`.
   are member 0 of `MapTableFile`, 48 bytes each: name index at 26, wild set at 20 (BW `u16`,
   B2W2 byte). UPR's Pokédex-given script change for new starters is left out (undocumented
   inserted commands in a script that blocks the game's start if wrong).
+- **Starter text:** in `TextStory` member `StarterLocationTextOffset`, every old starter name
+  becomes the new one (UPR writes the ini's `StoryText<...>` templates with English type names
+  instead). The type words stay. Writing follows UPR `saveEntry`: strings under their old first
+  key, the section padded to 4 bytes with one more end marker, a second (Japanese kanji)
+  section moved behind it unchanged.
 
 ## 5d. Gen 1 and 2 knowledge (from UPR-FVX `Gen1/Gen2RomHandler`; unverified on ROMs)
 
@@ -475,13 +485,13 @@ A feature is only done when it works on every supported version, or the gap is l
    - stretch: skip the intro and pre-fill name/gender. The start save already covers every run
      after the first; a real patch changes control flow (Birch's speech is C code, the starter
      choice a Route 101 script), so it needs research and in-emulator testing per version.
-3. **Gen 4 gaps:** test on real ROMs first. Missing: Rare Candies, save tools, the starter
-   screen text and the rivals' lines (need DS text writing: encrypt, rebuild the text NARC).
+3. **Gen 4 gaps:** test on real ROMs first. Missing: Rare Candies, save tools, HGSS's type word
+   in the starter text, DP's and Pt's rival lines after the first battle.
    Event Pokémon: per Bulbapedia ("Fateful encounter", "Obedience") Gen 4 has no
    Mew/Deoxys-style disobedience, the flag only gates events (e.g. Shaymin's Flower Paradise);
    UPR patches nothing either. Not checked in-game.
-4. **Gen 5 gaps:** test on real ROMs first. Missing like Gen 4: Rare Candies, save tools,
-   starter text; B2W2 Habitat List (UPR doesn't write it either).
+4. **Gen 5 gaps:** test on real ROMs first. Missing like Gen 4: Rare Candies, save tools; the
+   type words in the starter text; B2W2 Habitat List (UPR doesn't write it either).
 5. **Gen 1/2 gaps:** test on real ROMs first. Missing: Gen 2 Rare Candies, save tools;
    Crystal's Odd Egg stays vanilla.
 

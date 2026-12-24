@@ -1,9 +1,11 @@
 //! What else names the Gen 4 starters, as UPR-FVX patches it: scripts pick the rival's starter
 //! (and in Diamond/Pearl/Platinum the tag battle partners') by comparing yours with fixed species,
-//! and the Diamond/Pearl/Platinum selection screen draws its Pokémon from code that computes them.
+//! the Diamond/Pearl/Platinum selection screen draws its Pokémon from code that computes them,
+//! and the screen's text names them.
 
 use crate::bytes::{read_u16, read_u32, write_u16};
 use crate::nds::NdsRom;
+use crate::nds::text::{Encryption, Messages, read_messages, replace_all, write_messages};
 use crate::rom_registry::gen4::{Gen4Kind, Gen4RomInfo};
 
 const TURTWIG: u16 = 387;
@@ -158,6 +160,37 @@ pub fn patch_starter_graphics(overlay: &mut [u8], info: &Gen4RomInfo, starters: 
     }
 }
 
+/// The selection screen's text names starter i in string i + 1 (HGSS also in i + 4, UPR's
+/// indices), DPPt with its Pokédex category. Unlike UPR, which writes English sentences, only the
+/// names (and categories) change, so the text stays in the ROM's language. Cosmetic: strings
+/// without the old name stay as they are.
+pub fn rename_starters_in_text(nds: &mut NdsRom, info: &Gen4RomInfo, old: [u16; 3], new: [u16; 3]) -> Option<()> {
+    let text = info.text.as_ref()?;
+    let path = info.file("Text").ok()?;
+    let read = |index| read_messages(nds.view(), path, index, Encryption::Gen4);
+    let names = read(text.pokemon_names)?;
+    let hgss = info.kind == Gen4Kind::HeartGoldSoulSilver;
+    let categories = if hgss { None } else { Some(read(text.pokedex_categories?)?) };
+    let index = text.starter_screen?;
+    let mut screen = read(index)?;
+    let entry = |list: &Messages, species: u16| list.strings.get(species as usize).cloned();
+    let mut changed = false;
+    for i in 0..3 {
+        let mut pairs = vec![(entry(&names, old[i])?, entry(&names, new[i])?)];
+        if let Some(categories) = &categories {
+            pairs.push((entry(categories, old[i])?, entry(categories, new[i])?));
+        }
+        let strings = if hgss { vec![i + 1, i + 4] } else { vec![i + 1] };
+        for n in strings {
+            if let Some(string) = screen.strings.get_mut(n) {
+                changed |= replace_all(string, &pairs);
+            }
+        }
+    }
+    changed.then_some(())?;
+    write_messages(nds, path, index, &screen, Encryption::Gen4)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -219,6 +252,36 @@ mod tests {
         patch_rival_scripts(&mut rom, info, [10, 20, 30]).unwrap();
         let rival = script(&rom, info, 7);
         assert_eq!((read_u16(&rival, 8), read_u16(&rival, 27)), (10, 20));
+    }
+
+    #[test]
+    fn the_selection_screen_text_names_the_new_starters_in_its_own_words() {
+        use crate::nds::text::{gen4_decrypt, gen4_encrypt};
+        let info = lookup_rom("CPUE", 0).unwrap();
+        let text = info.text.as_ref().unwrap();
+        // species 1..=3 named [1, 1], [2, 2], [3, 3]; categories [11], [12], [13]
+        let mut names = vec![vec![]; 4];
+        let mut categories = vec![vec![]; 4];
+        for s in 1..4u16 {
+            names[s as usize] = vec![s, s];
+            categories[s as usize] = vec![10 + s];
+        }
+        // string 1 names starter 0: "[11] [1 1]!"
+        let screen = vec![vec![0x50], vec![11, 0x1DE, 1, 1, 0x1AB], vec![0x60], vec![0x70]];
+        let mut members = vec![vec![0u8; 4]; text.starter_screen.unwrap().max(text.pokemon_names).max(text.pokedex_categories.unwrap()) + 1];
+        members[text.pokemon_names] = gen4_encrypt(&Messages::gen4(names));
+        members[text.pokedex_categories.unwrap()] = gen4_encrypt(&Messages::gen4(categories));
+        members[text.starter_screen.unwrap()] = gen4_encrypt(&Messages::gen4(screen));
+        let mut builder = Builder::new();
+        builder.files.push((info.file("Text").unwrap().into(), narc::build(&members)));
+        let mut rom = NdsRom::new(builder.build()).unwrap();
+
+        rename_starters_in_text(&mut rom, info, [1, 2, 3], [3, 1, 2]).unwrap();
+        let range = rom.view().narc_members(info.file("Text").unwrap()).unwrap()[text.starter_screen.unwrap()].clone();
+        let strings = gen4_decrypt(&rom.bytes[range]).unwrap().strings;
+        assert_eq!(strings[1], [13, 0x1DE, 3, 3, 0x1AB], "category and name of the new starter, the rest kept");
+        assert_eq!(strings[2], [0x60]);
+        assert!(rename_starters_in_text(&mut rom, info, [1, 2, 3], [3, 1, 2]).is_none(), "the old names are gone now");
     }
 
     #[test]

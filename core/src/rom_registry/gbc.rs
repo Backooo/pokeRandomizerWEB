@@ -40,6 +40,11 @@ pub struct GbcRomInfo {
     pub pc_potion: Option<usize>,
     /// Species byte offsets of each static encounter (not the Game Corner, ghost Marowak or Odd Egg).
     pub statics: Vec<Vec<usize>>,
+    /// Gen 2 Game Corner prizes: species byte offsets, the last one is the prize menu's name text.
+    pub game_corner: Vec<Vec<usize>>,
+    pub pokemon_names: usize,
+    pub pokemon_name_length: usize,
+    pub game_corner_name_length: usize,
 }
 
 fn list(value: &str) -> Vec<usize> {
@@ -49,12 +54,14 @@ fn list(value: &str) -> Vec<usize> {
 fn parse_rom_info(section: &str, content: &str, generation: u8) -> Option<GbcRomInfo> {
     let hex = |key: &str| parse_field(content, key).and_then(parse_number).map(|v| v as usize);
     let supports_statics = parse_field(content, "StaticPokemonSupport") != Some("0");
-    let statics = content
-        .lines()
-        .filter(|line| supports_statics && line.starts_with("StaticPokemon{}="))
-        .filter_map(|line| line.split_once("Species=[").and_then(|(_, rest)| rest.split_once(']')).map(|(l, _)| list(l)))
-        .filter(|offsets| !offsets.is_empty())
-        .collect();
+    let species_lists = |prefix: &str| -> Vec<Vec<usize>> {
+        content
+            .lines()
+            .filter(|line| supports_statics && line.starts_with(prefix))
+            .filter_map(|line| line.split_once("Species=[").and_then(|(_, rest)| rest.split_once(']')).map(|(l, _)| list(l)))
+            .filter(|offsets| !offsets.is_empty())
+            .collect()
+    };
     let starter = |n: u8| parse_field(content, &format!("StarterOffsets{n}")).map(list).unwrap_or_default();
     Some(GbcRomInfo {
         name: friendly_name(section, "USA, Europe"),
@@ -82,7 +89,11 @@ fn parse_rom_info(section: &str, content: &str, generation: u8) -> Option<GbcRom
         trainers_per_class: parse_field(content, "TrainerDataClassCounts").map(list).unwrap_or_default(),
         fleeing_data: hex("FleeingDataOffset"),
         pc_potion: hex("PCPotionOffset").filter(|&o| o != 0),
-        statics,
+        statics: species_lists("StaticPokemon{}="),
+        game_corner: species_lists("StaticPokemonGameCorner{}=").into_iter().filter(|offsets| offsets.len() > 1).collect(),
+        pokemon_names: hex("PokemonNamesOffset").unwrap_or(0),
+        pokemon_name_length: hex("PokemonNamesLength").unwrap_or(0),
+        game_corner_name_length: hex("GameCornerPokemonNameLength").unwrap_or(0),
     })
 }
 
@@ -139,6 +150,11 @@ mod tests {
             // copy from Gold (U) without CopyStaticPokemon, so UPR knows no statics there
             let no_statics = info.generation == 2 && (info.name.contains("(Japan)") || info.name.contains("(Korea)"));
             assert_eq!(info.statics.is_empty(), no_statics, "{}: statics", info.name);
+            // sections with their own statics list no prizes (UPR copies none without CopyStaticPokemon)
+            if !info.game_corner.is_empty() || (info.generation == 2 && info.name.contains("(USA")) {
+                assert_eq!(info.game_corner.len(), 6, "{}: Game Corner prizes", info.name);
+                assert!(info.pokemon_names != 0 && info.game_corner_name_length > info.pokemon_name_length, "{}", info.name);
+            }
             if info.generation == 1 {
                 assert_eq!(info.trainers_per_class.len(), 47, "{}: 47 trainer classes", info.name);
                 assert!(info.internal_pokemon_count >= 151 && info.pokedex_order != 0, "{}", info.name);

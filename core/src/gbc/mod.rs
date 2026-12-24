@@ -20,6 +20,8 @@ const RARE_CANDY: u8 = 0x28; // Gen 1 item ID
 const MAX_ITEM_STACK: u8 = 99;
 const LD_A: u8 = 0x3E; // ld a, n
 const LD_ADDRESS_A: u8 = 0xEA; // ld [nn], a
+const TEXT_END: u8 = 0x50; // "@"
+const TEXT_SPACE: u8 = 0x7F;
 /// Pokémon Tower's maps in Gen 1, where a wild Marowak would be the ghost.
 const POKEMON_TOWER_MAPS: std::ops::RangeInclusive<usize> = 0x90..=0x94;
 
@@ -233,6 +235,21 @@ fn give_rare_candies(rom: &mut [u8], item: usize) -> Result<(), String> {
     Ok(())
 }
 
+/// The Gen 2 prize menus spell each prize as text, padded with spaces up to the price
+/// ("ABRA        100@" in pokecrystal); the new species' name comes from the ROM's name table.
+fn write_prize_name(rom: &mut [u8], info: &GbcRomInfo, species: u8, at: usize) -> Result<(), String> {
+    let field = at..at + info.game_corner_name_length;
+    let entry = info.pokemon_names + (species as usize).saturating_sub(1) * info.pokemon_name_length;
+    let name = rom.get(entry..entry + info.pokemon_name_length).ok_or("A Pokémon name lies outside the ROM.")?;
+    let name: Vec<u8> = name.iter().copied().take_while(|&c| c != TEXT_END).collect();
+    if rom.get(field.clone()).is_none_or(|text| text.contains(&TEXT_END)) || name.len() > field.len() {
+        return Err("A Game Corner prize name isn't where the ini says.".into());
+    }
+    rom[field.clone()].fill(TEXT_SPACE);
+    rom[field.start..field.start + name.len()].copy_from_slice(&name);
+    Ok(())
+}
+
 pub fn randomize(mut rom: Vec<u8>, seed: u64, options: &Options, info: &GbcRomInfo, pool: &SpeciesPool) -> Result<Vec<u8>, String> {
     let mut rng = StdRng::seed_from_u64(seed);
     let pick_byte = |rom: &[u8], offset: usize, rng: &mut StdRng| -> Result<u8, String> { Ok(pool.pick(byte(rom, offset)? as u16, rng) as u8) };
@@ -275,6 +292,17 @@ pub fn randomize(mut rom: Vec<u8>, seed: u64, options: &Options, info: &GbcRomIn
             rom[field] = pick_byte(&rom, field, &mut rng)?;
         }
     }
+    // drawn after the trainers, so the other categories keep their results for a seed
+    if options.randomize_static_encounters {
+        for offsets in &info.game_corner {
+            let (&name, species_offsets) = offsets.split_last().expect("prizes have a name offset");
+            let species = pick_byte(&rom, species_offsets[0], &mut rng)?;
+            for &offset in species_offsets {
+                rom[offset] = species;
+            }
+            write_prize_name(&mut rom, info, species, name)?;
+        }
+    }
     if options.rare_candies_in_pc
         && let Some(item) = info.pc_potion
     {
@@ -296,6 +324,26 @@ mod tests {
         rom[0x0100..0x0102].copy_from_slice(&0x0200u16.to_le_bytes()); // bank 0 pointer
         assert_eq!(read_pointer(&rom, 0x8000).unwrap(), 0x8123);
         assert_eq!(read_pointer(&rom, 0x0100).unwrap(), 0x0200);
+    }
+
+    #[test]
+    fn a_prize_gets_the_new_name_padded_with_spaces() {
+        let info = crate::rom_registry::gbc::lookup_rom(&{
+            let mut header = vec![0u8; 0x150];
+            header[0x13F..0x143].copy_from_slice(b"BYTE"); // Crystal
+            header[0x14A] = 1;
+            header
+        })
+        .unwrap();
+        let mut rom = vec![0u8; 0x200000];
+        let pikachu = info.pokemon_names + 24 * info.pokemon_name_length;
+        rom[pikachu..pikachu + 10].copy_from_slice(&[0x8F, 0x88, 0x8A, 0x80, 0x82, 0x87, 0x94, TEXT_END, TEXT_END, TEXT_END]);
+        let at = *info.game_corner[0].last().unwrap();
+        rom[at..at + 11].copy_from_slice(&[0x80, 0x81, 0x91, 0x80, TEXT_SPACE, TEXT_SPACE, TEXT_SPACE, TEXT_SPACE, TEXT_SPACE, TEXT_SPACE, TEXT_SPACE]);
+        write_prize_name(&mut rom, info, 25, at).unwrap();
+        assert_eq!(&rom[at..at + 11], &[0x8F, 0x88, 0x8A, 0x80, 0x82, 0x87, 0x94, TEXT_SPACE, TEXT_SPACE, TEXT_SPACE, TEXT_SPACE]);
+        rom[at + 3] = TEXT_END;
+        assert!(write_prize_name(&mut rom, info, 25, at).is_err(), "a terminator means the offset is wrong");
     }
 
     #[test]

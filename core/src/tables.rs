@@ -1,0 +1,129 @@
+//! Encounter tables described by where their species fields sit in the ROM, so DS generations
+//! can share one randomizer (Gen 3 keeps its own, older code path).
+
+use std::collections::HashSet;
+
+use rand::rngs::StdRng;
+
+use crate::gen3::species_pool::SpeciesPool;
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Width {
+    U16,
+    /// DPPt store species as `u32`; only the low 16 bits are used.
+    U32,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct Slot {
+    pub offset: usize,
+    pub width: Width,
+}
+
+/// Unique wild Pokémon hands out species in this order, grass first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Kind {
+    Grass,
+    Surfing,
+    RockSmash,
+    Fishing,
+    /// Swarms, radio, headbutt trees, honey trees, contests.
+    Special,
+}
+
+#[derive(Debug)]
+pub struct Table {
+    pub kind: Kind,
+    pub slots: Vec<Slot>,
+}
+
+pub fn read_species(rom: &[u8], slot: Slot) -> u16 {
+    u16::from_le_bytes([rom[slot.offset], rom[slot.offset + 1]])
+}
+
+fn write_species(rom: &mut [u8], slot: Slot, species: u16) {
+    rom[slot.offset..slot.offset + 2].copy_from_slice(&species.to_le_bytes());
+    if slot.width == Width::U32 {
+        rom[slot.offset + 2..slot.offset + 4].fill(0);
+    }
+}
+
+/// Every slot independently, or with `unique` the way Gen 3's unique wild Pokémon works: no
+/// species in two tables while the pool lasts, each original species in a table keeps one
+/// replacement.
+pub fn randomize_tables(rom: &mut [u8], tables: &[Table], pool: &SpeciesPool, rng: &mut StdRng, unique: bool) {
+    if !unique {
+        for slot in tables.iter().flat_map(|t| &t.slots) {
+            let species = pool.pick(read_species(rom, *slot), rng);
+            write_species(rom, *slot, species);
+        }
+        return;
+    }
+    let mut ordered: Vec<&Table> = tables.iter().collect();
+    ordered.sort_by_key(|t| t.kind); // stable: map order stays within a kind
+    let mut used: HashSet<u16> = HashSet::new();
+    for table in ordered {
+        let mut replacements: Vec<(u16, u16)> = Vec::new();
+        for &slot in &table.slots {
+            let original = read_species(rom, slot);
+            let replacement = match replacements.iter().find(|(o, _)| *o == original) {
+                Some(&(_, r)) => r,
+                None => {
+                    if used.len() >= pool.species().len() {
+                        used.clear();
+                    }
+                    let r = pool.pick_where(original, rng, |s| !used.contains(&s));
+                    used.insert(r);
+                    replacements.push((original, r));
+                    r
+                }
+            };
+            write_species(rom, slot, replacement);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rand::SeedableRng;
+
+    fn tables() -> (Vec<u8>, Vec<Table>) {
+        // two grass tables with species 1, 1, 2 (u16) and one surf table with 1 (u32)
+        let mut rom = vec![0u8; 32];
+        for (i, s) in [1u16, 1, 2, 1, 1, 2].iter().enumerate() {
+            rom[i * 2..i * 2 + 2].copy_from_slice(&s.to_le_bytes());
+        }
+        rom[20..24].copy_from_slice(&1u32.to_le_bytes());
+        let slot = |offset, width| Slot { offset, width };
+        let tables = vec![
+            Table { kind: Kind::Surfing, slots: vec![slot(20, Width::U32)] },
+            Table { kind: Kind::Grass, slots: (0..3).map(|i| slot(i * 2, Width::U16)).collect() },
+            Table { kind: Kind::Grass, slots: (3..6).map(|i| slot(i * 2, Width::U16)).collect() },
+        ];
+        (rom, tables)
+    }
+
+    #[test]
+    fn unique_mode_keeps_slot_structure_and_never_repeats_while_the_pool_lasts() {
+        let pool = SpeciesPool::uniform((10..30).collect());
+        let (mut rom, tables) = tables();
+        randomize_tables(&mut rom, &tables, &pool, &mut StdRng::seed_from_u64(4), true);
+        let s: Vec<u16> = (0..6).map(|i| read_species(&rom, Slot { offset: i * 2, width: Width::U16 })).collect();
+        assert_eq!(s[0], s[1], "one original species keeps one replacement inside a table");
+        let surf = read_species(&rom, Slot { offset: 20, width: Width::U32 });
+        let all: HashSet<u16> = [s[0], s[2], s[3], s[5], surf].into_iter().collect();
+        assert_eq!(all.len(), 5, "no species in two tables");
+        assert_eq!(&rom[22..24], &[0, 0], "u32 slots keep a clean high half");
+    }
+
+    #[test]
+    fn normal_mode_draws_every_slot_from_the_pool() {
+        let pool = SpeciesPool::uniform(vec![7, 8]);
+        let (mut rom, tables) = tables();
+        randomize_tables(&mut rom, &tables, &pool, &mut StdRng::seed_from_u64(1), false);
+        for slot in tables.iter().flat_map(|t| &t.slots) {
+            assert!([7, 8].contains(&read_species(&rom, *slot)));
+        }
+    }
+}

@@ -14,6 +14,7 @@ pub enum Gen4Kind {
 
 /// One scripted encounter: the species sits as a `u16` at every `(script file, offset)`.
 pub struct Gen4Static {
+    #[allow(dead_code)] // for a Gen 4 spoiler log
     pub name: String,
     pub species: Vec<(u16, usize)>,
     pub forme: Vec<(u16, usize)>,

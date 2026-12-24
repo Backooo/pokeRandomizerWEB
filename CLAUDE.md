@@ -28,9 +28,10 @@ is no server. An open-source release is planned.
   **Nuzlocke-specific tooling** (see section 7).
 - **Platforms:** GBA and DS games (Gen 3–5) first. GBC (Gen 1–2) comes last, but belongs in
   the finished product. 3DS (Gen 6–7) is undecided.
-- **Current ROM scope:** Gen 3. All 45 official Ruby/Sapphire/Emerald/FireRed/LeafGreen
-  releases are detected; the remaining Gen 3 gaps are in section 7. Gen 4/5 (DS: NARC
-  archives, compression) comes after Gen 3 is complete.
+- **Current ROM scope:** Gen 3 (all 45 official releases) and Gen 4 (all 42 sections of
+  `gen4_offsets.ini`: Diamond, Pearl, Platinum, HeartGold, SoulSilver). Gen 4 is built from
+  UPR-FVX's layouts and tested on synthetic ROM images only; no DS ROM was available. The
+  remaining gaps are in section 7.
 
 ## 2. Hard constraints
 
@@ -49,6 +50,10 @@ is no server. An open-source release is planned.
 core/                           Rust crate (cdylib + rlib): wasm-bindgen, crc32fast, rand
   src/lib.rs                    WASM boundary: Options, randomize_rom, randomize_rom_batch,
                                 rom_info; test ROM helper
+  src/tables.rs                 encounter tables as species-field positions (DS generations)
+  src/nds/                      DS ROMs: header CRC, FNT/FAT, NARC members, overlays, ARM9, BLZ
+  src/gen4/                     Gen 4 randomizers (encounters.rs: DPPt/HGSS wild layouts)
+  src/rom_registry/gen4.rs      Gen4RomInfo from gen4_offsets.ini, lookup by game code + version
   src/zip.rs                    ZipWriter (stored entries, handed out piece by piece)
   src/bps.rs                    BPS patch writer (SourceRead/TargetRead only)
   src/ini/mod.rs                split_section, parse_field, parse_hex_u32
@@ -234,6 +239,43 @@ starters or statics are on; Rare Candies) → return the ROM.
   `gen3_offsets.ini`; for data cross-checks: `pret/pokeemerald`
   (`src/data/wild_encounters.json`, `include/constants/maps.h`).
 
+## 5b. DS and Gen 4 knowledge (from UPR-FVX `Gen4RomHandler`, `NDSRom`; unverified on ROMs)
+
+- **DS header:** game code `0x0C`, version `0x1E`, ARM9 offset/RAM/size `0x20/0x28/0x2C`, FNT
+  `0x40/0x44`, FAT `0x48/0x4C`, ARM9 overlay table `0x50/0x54`, banner `0x68`, used ROM size
+  `0x80`, CRC-16/MODBUS of `0x00..0x15E` at `0x15E` (`is_nds` relies on it). A grown file moves
+  to the end of the ROM (FAT follows). A grown ARM9 shifts everything after it by a multiple of
+  0x200 (`make_room`: header pointers and FAT follow).
+- **Overlays:** 32-byte table entries; file ID at `+0x18`, compressed size (24 bits) and flag at
+  `+0x1C`. Compressed (BLZ) only if flagged and the size matches the file. Written back plain
+  with the flag cleared.
+- **ARM9:** compressed if the footer's header-length byte (`len-5`) is 8..11. Written back BLZ
+  compressed again with the original raw prefix kept raw (code before the self-decompression
+  must stay raw); `compressed_static_end` (8 bytes before the NitroSDK magic `21 06 C0 DE DE C0
+  06 21`) and the header size follow. `write_arm9` checks that the result decompresses in place.
+- **Species:** National Dex numbers 1–493, no gaps. Base stats: `PokemonStats` NARC member per
+  species, first 6 bytes. Legendaries: the Gen 3 list plus 480–493.
+- **Wild, DPPt** (`WildPokemon` NARC, 424 bytes per map): u32 grass rate; 12 × (u32 level, u32
+  species) from 4; 20 replacement slots (swarm, day/night, radar, GBA) at `100 + 4i (+24 from
+  i=10)`, 0 when unused; 5 water sets of 44 bytes from 204 (surf, unused, old/good/super rod):
+  u32 rate, 5 × (u32 levels, u32 species). `ExtraEncounters` NARC: Feebas (member 0, 1 species),
+  honey trees (`HoneyTreeOffsets`, 6), Trophy Garden (8, 16), Great Marsh (9 and 10, 32), u32 each.
+- **Wild, HGSS** (196 bytes per map): rates `0..6` (grass, surf, rock smash, 3 rods); grass levels
+  8..20; morning/day/night species 12 × u16 at 20/44/68; radio 4 × u16 at 92; then 4-byte slots
+  (min, max, u16 species) for surf 5, rock smash 2, rods 5 each from 100; swarms 2 × u16 at 188,
+  night fishing at 192, fishing swarm at 194. `HeadbuttPokemon` NARC: 18 × (u16 species, level,
+  max) from 4 (4-byte members have no trees, member 24 is unused). `BCCWilds`: 4 blocks of
+  10 × 8 bytes at 0/80/160/240.
+- **Starters:** DPPt: 3 × u16, 4 bytes apart, at `StarterPokemonOffset` in overlay
+  `StarterPokemonOvlNumber`. HGSS: in the ARM9, 13 bytes before `03 03 1A 12 01 23 00 00`
+  (must match once), 3 × u16 four apart; cries in the starter overlay after a 32-byte prefix.
+- **Trainers:** `TrainerData` member i: flags at 0 (1 = moves, 2 = items), count at 3.
+  `TrainerPokemon` member i: entries of 6 bytes (+2 item, +8 moves, +2 outside DP); species low
+  9 bits at `+4`, forme above; written as a `u16`, which clears the old forme. Member 0 is empty.
+- **Statics:** `StaticPokemon{}` / `StaticPokemonGameCorner{}` give `Species=[member:offset]` in
+  the `Scripts` NARC (u16 each) and optionally `Forme=[...]` (u8, reset to 0). `RoamingPokemon{}`
+  (ARM9 offsets) are not covered, as in Gen 3.
+
 ## 6. Status
 
 Done:
@@ -251,6 +293,8 @@ Done:
   ZIP, optionally with a copy of a start save per ROM (made before the starter choice, so
   "Continue" starts the next run).
 - Mew and Deoxys obey in Emerald/FRLG when they can come from randomization.
+- Gen 4: wild encounters (incl. HGSS headbutt/Bug Contest, DPPt honey trees/Trophy
+  Garden/Great Marsh/Feebas), starters, statics, trainers; all rules; batch, BPS, start save.
 - Frontend: upload, ROM detection, options, seed, download.
 - Tests: unit tests on synthetic byte buffers, plus `#[ignore]` tests against Emerald (U),
   including `randomize_rom` itself (same seed → same ROM, everything off → ROM unchanged).
@@ -278,8 +322,12 @@ A feature is only done when it works on every supported version, or the gap is l
    - stretch: skip the intro and pre-fill name/gender. The start save already covers every run
      after the first; a real patch changes control flow (Birch's speech is C code, the starter
      choice a Route 101 script), so it needs research and in-emulator testing per version.
-3. **Gen 4 and Gen 5 (DS)**, with every feature above.
-4. **Gen 1 and Gen 2 (GBC)**, with every feature above.
+3. **Gen 4 gaps:** test on real ROMs first. Missing: spoiler log (needs Gen 4 text
+   decryption), 999 Rare Candies, save tools, starter sprites on the DPPt selection screen and
+   the rivals' starters (UPR patches both), roamers. Unknown: whether event Pokémon (Mew,
+   Deoxys, Darkrai, Shaymin, Arceus) disobey when randomized; UPR patches nothing there.
+4. **Gen 5 (DS)**, with every feature above.
+5. **Gen 1 and Gen 2 (GBC)**, with every feature above.
 
 Manual verification trick: in mGBA's memory viewer, a file offset `X` appears at address
 `0x08000000 + X`; the words are shown byte-reversed (little-endian).

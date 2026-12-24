@@ -81,8 +81,9 @@ export function SaveTools() {
         Save tools
       </h2>
       <p className="savetools__intro">
-        Drop the .sav of a run to move fainted Pokémon into the PC or change the money. Edit your start save here
-        to begin every run with more money. You get the edited save back under the same name; keep a backup.
+        Drop the .sav of a Gen III run to move fainted Pokémon into the PC or change the money. Edit your start
+        save here to begin every run with more money. You get the edited save back under the same name; keep a
+        backup.
       </p>
 
       <div className="savetools__row">

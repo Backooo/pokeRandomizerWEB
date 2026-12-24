@@ -4,11 +4,14 @@ use wasm_bindgen::prelude::*;
 
 mod bps;
 mod gen3;
+mod gen4;
 mod ini;
 mod nds;
 mod rom_registry;
+mod tables;
 mod zip;
 
+use rom_registry::gen4::Gen4RomInfo;
 use rom_registry::{RomInfo, lookup_rom};
 use zip::ZipWriter;
 
@@ -93,19 +96,42 @@ impl Options {
     }
 }
 
-#[wasm_bindgen]
-pub fn rom_info(input: &[u8]) -> String {
-    let h = hash(input);
-    match lookup_rom(h) {
-        Some(info) => info.name.to_string(),
-        None => "Unknown ROM".to_string(),
+/// A ROM this tool knows, by generation.
+#[derive(Clone, Copy)]
+enum Game {
+    Gen3(&'static RomInfo),
+    Gen4(&'static Gen4RomInfo),
+}
+
+impl Game {
+    /// DS ROMs by header game code and version, GBA ROMs by CRC32.
+    fn detect(rom: &[u8]) -> Option<Game> {
+        if nds::is_nds(rom) {
+            let view = nds::NdsView { bytes: rom };
+            if let Some(info) = rom_registry::gen4::lookup_rom(&view.game_code(), view.version()) {
+                return Some(Game::Gen4(info));
+            }
+        }
+        lookup_rom(hash(rom)).map(Game::Gen3)
+    }
+
+    fn name(&self) -> &'static str {
+        match self {
+            Game::Gen3(info) => &info.name,
+            Game::Gen4(info) => &info.name,
+        }
     }
 }
 
 #[wasm_bindgen]
+pub fn rom_info(input: &[u8]) -> String {
+    Game::detect(input).map_or("Unknown ROM", |game| game.name()).to_string()
+}
+
+#[wasm_bindgen]
 pub fn randomize_rom(rom: Vec<u8>, seed: u64, options: Options) -> Result<Vec<u8>, JsValue> {
-    let (rom_info, pool) = prepare(&rom, &options)?;
-    Ok(randomize(rom, seed, &options, rom_info, &pool))
+    let (game, pool) = prepare(&rom, &options)?;
+    randomize(rom, seed, &options, game, &pool)
 }
 
 /// A multi-ROM download, built as a ZIP piece by piece: the page appends every piece to a Blob,
@@ -113,7 +139,7 @@ pub fn randomize_rom(rom: Vec<u8>, seed: u64, options: Options) -> Result<Vec<u8
 #[wasm_bindgen]
 pub struct RomBatch {
     rom: Vec<u8>,
-    rom_info: &'static RomInfo,
+    game: Game,
     pool: SpeciesPool,
     options: Options,
     zip: ZipWriter,
@@ -123,15 +149,15 @@ pub struct RomBatch {
 impl RomBatch {
     #[wasm_bindgen(constructor)]
     pub fn new(rom: Vec<u8>, options: Options) -> Result<RomBatch, JsValue> {
-        let (rom_info, pool) = prepare(&rom, &options)?;
-        Ok(RomBatch { rom, rom_info, pool, options, zip: ZipWriter::new() })
+        let (game, pool) = prepare(&rom, &options)?;
+        Ok(RomBatch { rom, game, pool, options, zip: ZipWriter::new() })
     }
 
     /// The next piece: the ROM randomized with `seed`, stored as `name`. It is byte-identical
     /// to `randomize_rom` with the same seed and options. With `bps_patches` it is a `.bps`
     /// patch instead; with `spoiler_log` the piece also holds the log (`.txt`).
     pub fn add_rom(&mut self, name: &str, seed: u64) -> Result<Vec<u8>, JsValue> {
-        let rom = randomize(self.rom.clone(), seed, &self.options, self.rom_info, &self.pool);
+        let rom = randomize(self.rom.clone(), seed, &self.options, self.game, &self.pool)?;
         let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
         let mut piece = if self.options.bps_patches {
             self.zip.add(&format!("{stem}.bps"), &bps::create(&self.rom, &rom))
@@ -140,8 +166,11 @@ impl RomBatch {
         }
         .map_err(JsValue::from_str)?;
         if self.options.spoiler_log {
-            let title = format!("{}, seed {}\nOptions: {}", self.rom_info.name, seed, self.options.summary());
-            let log = spoiler_log(&rom, self.rom_info, &title);
+            let title = format!("{}, seed {}\nOptions: {}", self.game.name(), seed, self.options.summary());
+            let log = match self.game {
+                Game::Gen3(info) => spoiler_log(&rom, info, &title),
+                Game::Gen4(_) => format!("{}\n\nSpoiler logs are only available for Gen 3 games so far.\n", title),
+            };
             piece.extend(self.zip.add(&format!("{stem}.txt"), log.as_bytes()).map_err(JsValue::from_str)?);
         }
         Ok(piece)
@@ -190,8 +219,23 @@ pub fn edit_save(save: Vec<u8>, box_fainted: bool, money: Option<u32>) -> Result
 }
 
 /// The work every ROM of one request shares: detection and the species pool.
-fn prepare(rom: &[u8], options: &Options) -> Result<(&'static RomInfo, SpeciesPool), JsValue> {
-    let rom_info = lookup_rom(hash(rom)).ok_or_else(|| JsValue::from_str("Unknown ROM"))?;
+fn prepare(rom: &[u8], options: &Options) -> Result<(Game, SpeciesPool), JsValue> {
+    let game = Game::detect(rom).ok_or_else(|| JsValue::from_str("Unknown ROM"))?;
+    let pool = match game {
+        Game::Gen3(info) => gen3_pool(rom, info, options)?,
+        Game::Gen4(info) => gen4::species_pool(rom, info, options).map_err(|e| JsValue::from_str(&e))?,
+    };
+    Ok((game, pool))
+}
+
+fn randomize(rom: Vec<u8>, seed: u64, options: &Options, game: Game, pool: &SpeciesPool) -> Result<Vec<u8>, JsValue> {
+    match game {
+        Game::Gen3(info) => Ok(randomize_gen3(rom, seed, options, info, pool)),
+        Game::Gen4(info) => gen4::randomize(rom, seed, options, info, pool).map_err(|e| JsValue::from_str(&e)),
+    }
+}
+
+fn gen3_pool(rom: &[u8], rom_info: &RomInfo, options: &Options) -> Result<SpeciesPool, JsValue> {
     let pokemon_count = rom_info.pokemon_count as usize;
     let species = read_valid_species(
         rom,
@@ -208,10 +252,10 @@ fn prepare(rom: &[u8], options: &Options) -> Result<(&'static RomInfo, SpeciesPo
     let legendaries = options
         .legendaries_stay_legendary
         .then(|| read_legendary_ids(rom, rom_info.pokedex_order_offset as usize, pokemon_count));
-    Ok((rom_info, SpeciesPool::new(species, base_stat_totals, legendaries)))
+    Ok(SpeciesPool::new(species, base_stat_totals, legendaries))
 }
 
-fn randomize(mut rom: Vec<u8>, seed: u64, options: &Options, rom_info: &RomInfo, pool: &SpeciesPool) -> Vec<u8> {
+fn randomize_gen3(mut rom: Vec<u8>, seed: u64, options: &Options, rom_info: &RomInfo, pool: &SpeciesPool) -> Vec<u8> {
     let mut rng = StdRng::seed_from_u64(seed);
     if options.randomize_wild_pokemon {
         let randomize = if options.unique_wild_pokemon { randomize_all_encounters_unique } else { randomize_all_encounters };

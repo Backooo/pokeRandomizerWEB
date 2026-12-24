@@ -197,8 +197,9 @@ impl RomBatch {
             let title = format!("{}, seed {}\nOptions: {}", self.game.name(), seed, self.options.summary());
             let log = match self.game {
                 Game::Gen3(info) => spoiler_log(&rom, info, &title),
-                Game::Gbc(_) | Game::Gen4(_) | Game::Gen5(_) => {
-                    format!("{}\n\nSpoiler logs are only available for Gen 3 games so far.\n", title)
+                Game::Gbc(info) => gbc::spoiler_log::spoiler_log(&rom, info, &title),
+                Game::Gen4(_) | Game::Gen5(_) => {
+                    format!("{}\n\nSpoiler logs aren't available for DS games yet.\n", title)
                 }
             };
             piece.extend(self.zip.add(&format!("{stem}.txt"), log.as_bytes()).map_err(JsValue::from_str)?);

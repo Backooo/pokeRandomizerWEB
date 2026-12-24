@@ -38,10 +38,20 @@ pub struct GbcRomInfo {
     pub fleeing_data: Option<usize>,
     /// Gen 1: the item byte of `ld a, POTION` in the code that fills the new-game PC.
     pub pc_potion: Option<usize>,
-    /// Species byte offsets of each static encounter (not the Game Corner, ghost Marowak or Odd Egg).
-    pub statics: Vec<Vec<usize>>,
+    /// Each static encounter's name (the ini's comment) and species byte offsets (not the Game
+    /// Corner, ghost Marowak or Odd Egg).
+    pub statics: Vec<(String, Vec<usize>)>,
     /// Gen 2 Game Corner prizes: species byte offsets, the last one is the prize menu's name text.
     pub game_corner: Vec<Vec<usize>>,
+    /// `ExtraTableFile`: the character table on top of the Japanese one (none in Japanese games).
+    pub text_table: Option<String>,
+    /// Gen 1 `MapNameTableOffset`; Gen 2 map names go through `MapHeaders` to the landmarks.
+    pub map_names: usize,
+    pub map_headers: usize,
+    pub landmarks: usize,
+    pub landmark_count: usize,
+    /// Trainer class names, one after another, each ended by the text terminator.
+    pub trainer_class_names: usize,
     pub pokemon_names: usize,
     pub pokemon_name_length: usize,
     pub game_corner_name_length: usize,
@@ -67,12 +77,15 @@ fn list(value: &str) -> Vec<usize> {
 fn parse_rom_info(section: &str, content: &str, generation: u8) -> Option<GbcRomInfo> {
     let hex = |key: &str| parse_field(content, key).and_then(parse_number).map(|v| v as usize);
     let supports_statics = parse_field(content, "StaticPokemonSupport") != Some("0");
-    let species_lists = |prefix: &str| -> Vec<Vec<usize>> {
+    let species_lists = |prefix: &str| -> Vec<(String, Vec<usize>)> {
         content
             .lines()
             .filter(|line| supports_statics && line.starts_with(prefix))
-            .filter_map(|line| line.split_once("Species=[").and_then(|(_, rest)| rest.split_once(']')).map(|(l, _)| list(l)))
-            .filter(|offsets| !offsets.is_empty())
+            .filter_map(|line| {
+                let offsets = list(line.split_once("Species=[")?.1.split_once(']')?.0);
+                let name = line.split_once("//").map_or("", |(_, name)| name.trim());
+                (!offsets.is_empty()).then(|| (name.to_string(), offsets))
+            })
             .collect()
     };
     let starter = |n: u8| parse_field(content, &format!("StarterOffsets{n}")).map(list).unwrap_or_default();
@@ -103,7 +116,17 @@ fn parse_rom_info(section: &str, content: &str, generation: u8) -> Option<GbcRom
         fleeing_data: hex("FleeingDataOffset"),
         pc_potion: hex("PCPotionOffset").filter(|&o| o != 0),
         statics: species_lists("StaticPokemon{}="),
-        game_corner: species_lists("StaticPokemonGameCorner{}=").into_iter().filter(|offsets| offsets.len() > 1).collect(),
+        game_corner: species_lists("StaticPokemonGameCorner{}=").into_iter().map(|(_, o)| o).filter(|offsets| offsets.len() > 1).collect(),
+        text_table: parse_field(content, "ExtraTableFile").filter(|&t| t != "none").map(str::to_string),
+        map_names: hex("MapNameTableOffset").unwrap_or(0),
+        map_headers: hex("MapHeaders").unwrap_or(0),
+        landmarks: hex("LandmarkTableOffset").unwrap_or(0),
+        landmark_count: hex("LandmarkCount").unwrap_or(0),
+        // Gen 1 lists the battle names last (UPR reads those)
+        trainer_class_names: match generation {
+            1 => parse_field(content, "TrainerClassNamesOffsets").map(list).and_then(|l| l.last().copied()).unwrap_or(0),
+            _ => hex("TrainerClassNamesOffset").unwrap_or(0),
+        },
         pokemon_names: hex("PokemonNamesOffset").unwrap_or(0),
         pokemon_name_length: hex("PokemonNamesLength").unwrap_or(0),
         game_corner_name_length: hex("GameCornerPokemonNameLength").unwrap_or(0),
@@ -131,7 +154,9 @@ fn known_roms() -> &'static Vec<GbcRomInfo> {
         let gen2 = String::from_utf8_lossy(include_bytes!("../../../romentries/gen2_offsets.ini"));
         let mut roms = Vec::new();
         for (raw, generation) in [(gen1.as_ref(), 1), (gen2.as_ref(), 2)] {
-            let sections = split_section(raw, |_| true);
+            // UPR-FVX keeps Korean Gold/Silver as placeholders "missing a lot, and isn't usable
+            // yet": they inherit Gold (U)'s offsets, which would write into the wrong places
+            let sections = split_section(raw, |name| !name.ends_with("(K)"));
             roms.extend(sections.iter().filter_map(|(name, content)| parse_rom_info(name, &resolve_copy_from(&sections, content, &[("StaticPokemon{}", "CopyStaticPokemon"), ("StaticPokemonGameCorner{}", "CopyStaticPokemon")]), generation)));
         }
         roms
@@ -169,12 +194,11 @@ mod tests {
     #[test]
     fn every_gbc_section_parses_with_what_the_randomizers_need() {
         let roms = known_roms();
-        assert_eq!(roms.len(), 20 + 24);
+        assert_eq!(roms.len(), 20 + 22, "every section but Korean Gold and Silver");
         for info in roms {
             assert!(!info.starters[0].is_empty(), "{}: starters", info.name);
-            // the Japanese Gen 2 sections have (or inherit) StaticPokemonSupport=0; the Korean ones
-            // copy from Gold (U) without CopyStaticPokemon, so UPR knows no statics there
-            let no_statics = info.generation == 2 && (info.name.contains("(Japan)") || info.name.contains("(Korea)"));
+            // the Japanese Gen 2 sections have (or inherit) StaticPokemonSupport=0
+            let no_statics = info.generation == 2 && info.name.contains("(Japan)");
             assert_eq!(info.statics.is_empty(), no_statics, "{}: statics", info.name);
             // every Western Gen 1 section inherits the patch from Red (U), Yellow included; randomize
             // skips it for Yellow, as UPR does
@@ -188,11 +212,17 @@ mod tests {
                 assert_eq!(info.game_corner.len(), 6, "{}: Game Corner prizes", info.name);
                 assert!(info.pokemon_names != 0 && info.game_corner_name_length > info.pokemon_name_length, "{}", info.name);
             }
+            assert!(info.statics.iter().all(|(name, _)| !name.is_empty()), "{}: static names", info.name);
+            let japanese_text = info.name.contains("(Japan)") && !info.name.contains("Translation");
+            assert_eq!(info.text_table.is_none(), japanese_text, "{}: text table", info.name);
+            assert!(info.trainer_class_names != 0 && info.pokemon_names != 0 && info.pokemon_name_length > 0, "{}", info.name);
             if info.generation == 1 {
+                assert!(info.map_names != 0, "{}: map names", info.name);
                 assert_eq!(info.trainers_per_class.len(), 47, "{}: 47 trainer classes", info.name);
                 assert!(info.internal_pokemon_count >= 151 && info.pokedex_order != 0, "{}", info.name);
             } else {
                 assert!(info.fishing != 0 && info.headbutt_areas > 0 && info.bug_contest != 0, "{}", info.name);
+                assert!(info.map_headers != 0 && info.landmarks != 0 && info.landmark_count > 0, "{}: map names", info.name);
             }
         }
     }

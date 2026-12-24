@@ -9,6 +9,7 @@ mod gen3;
 mod gen4;
 mod gen5;
 mod ini;
+mod ips;
 mod nds;
 mod rom_registry;
 mod species_pool;
@@ -25,6 +26,7 @@ use zip::ZipWriter;
 use crate::gen3::{
     item_generator::give_rare_candies,
     obedience::{patch_frlg_kanto_dex_evolutions, patch_mew_deoxys_obedience},
+    roamers::randomize_roamers,
     read_legendary_ids, read_valid_species,
     save::Save,
     base_stats::{find_base_stats_table, read_base_stat_totals},
@@ -314,6 +316,9 @@ fn randomize_gen3(mut rom: Vec<u8>, seed: u64, options: &Options, rom_info: &Rom
             randomize_mossdeep_steven(&mut rom, offset as usize, pool, &mut rng);
         }
     }
+    if options.randomize_static_encounters {
+        randomize_roamers(&mut rom, rom_info, pool, &mut rng);
+    }
     // only these hand the player Pokémon: a randomized Mew or Deoxys would disobey, and FRLG
     // wouldn't let a non-Kanto species evolve before the National Dex
     if options.randomize_wild_pokemon || options.randomize_starter || options.randomize_static_encounters {
@@ -343,15 +348,19 @@ mod tests {
     fn known_seeds_keep_their_output() {
         let rom = read_test_rom(EMERALD_U);
         // the last seed also pins the pool rules: unique wild Pokémon, similar strength, legendary swaps
-        for (seed, rules, expected) in [(1u64, false, 0xA122EEF2u32), (42, false, 0x96DF33AB), (1234567, false, 0x7C7DE964), (7, true, 0x6C7C1EF7)] {
-            let mut options = Options::new();
-            options.rare_candies_in_pc = true;
-            options.unique_wild_pokemon = rules;
-            options.similar_strength = rules;
-            options.legendaries_stay_legendary = rules;
-            let output = hash(&randomize_rom(rom.clone(), seed, options).unwrap());
-            assert_eq!(output, expected, "seed {} now gives {:08X}", seed, output);
-        }
+        let cases = [(1u64, false), (42, false), (1234567, false), (7, true)];
+        let outputs: Vec<String> = cases
+            .iter()
+            .map(|&(seed, rules)| {
+                let mut options = Options::new();
+                options.rare_candies_in_pc = true;
+                options.unique_wild_pokemon = rules;
+                options.similar_strength = rules;
+                options.legendaries_stay_legendary = rules;
+                format!("{:08X}", hash(&randomize_rom(rom.clone(), seed, options).unwrap()))
+            })
+            .collect();
+        assert_eq!(outputs, ["34C4D01D", "5D77B83C", "F5EA0E6B", "4210C32A"]);
     }
 
     #[test]

@@ -11,6 +11,7 @@ pub mod constants;
 pub mod item_generator;
 pub mod obedience;
 pub mod base_stats;
+pub mod roamers;
 pub mod save;
 pub mod spoiler_log;
 pub mod text;

@@ -1,3 +1,4 @@
+use crate::gen3::roamers::{RoamerPatch, roamer_patch};
 use crate::gen3::static_encounters::StaticEncounter;
 use crate::ini::{parse_field, parse_hex_u32, resolve_copy_from, split_section};
 
@@ -12,6 +13,11 @@ pub struct RomInfo {
     pub wild_pokemon_table_offset: u32,
     pub starter_pokemon_offset: u32,
     pub static_encounters: Vec<StaticEncounter>,
+    /// `RoamingPokemon{}`: species places in the code that creates each roamer.
+    pub roamers: Vec<StaticEncounter>,
+    pub roamer_patch: RoamerPatch,
+    /// Emerald: the index in `static_encounters` of each roamer's Southern Island encounter.
+    pub southern_island_statics: Vec<usize>,
     pub trainer_data_offset: u32,
     pub trainer_entry_size: u32,
     pub trainer_count: u32,
@@ -143,6 +149,18 @@ fn parse_rom_info(section_name: &str, section_content: &str) -> RomInfo {
         .filter(|l| l.starts_with("StaticPokemon{}="))
         .map(parse_static_pokemon_line)
         .collect::<Vec<StaticEncounter>>();
+    let roamers = section_content.lines().filter(|l| l.starts_with("RoamingPokemon{}=")).map(parse_static_pokemon_line).collect();
+    let optional_hex = |key: &str| parse_field(section_content, key).map(|v| parse_hex_u32(v) as usize);
+    let game = section_name.split(" (").next().unwrap_or(section_name);
+    let roamer_patch = roamer_patch(
+        game,
+        optional_hex("FindMapsWithMonFunctionStartOffset"),
+        optional_hex("CreateInitialRoamerMonFunctionStartOffset"),
+        parse_field(section_content, "RoamingPokemonTweak"),
+    );
+    let southern_island_statics = parse_field(section_content, "StaticSouthernIslandOffsets")
+        .map(|list| list.trim_matches(['[', ']']).split(',').filter_map(|n| n.trim().parse().ok()).collect())
+        .unwrap_or_default();
 
     RomInfo {
         crc32,
@@ -151,6 +169,9 @@ fn parse_rom_info(section_name: &str, section_content: &str) -> RomInfo {
         wild_pokemon_table_offset,
         starter_pokemon_offset,
         static_encounters,
+        roamers,
+        roamer_patch,
+        southern_island_statics,
         trainer_data_offset,
         trainer_entry_size,
         trainer_count,

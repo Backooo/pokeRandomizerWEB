@@ -10,6 +10,7 @@ import { SupportedGames } from "./components/SupportedGames";
 import { RandomizeButton } from "./components/RandomizeButton";
 import { ResultPanel } from "./components/ResultPanel";
 import { ErrorBanner } from "./components/ErrorBanner";
+import { SaveTools } from "./components/SaveTools";
 import { Footer } from "./components/Footer";
 import "./App.css";
 
@@ -105,6 +106,8 @@ function App() {
               />
             )}
           </section>
+
+          <SaveTools />
         </main>
 
         <Footer />

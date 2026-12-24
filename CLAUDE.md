@@ -64,6 +64,7 @@ core/                           Rust crate (cdylib + rlib): wasm-bindgen, crc32f
   src/gen3/obedience.rs         patch_mew_deoxys_obedience
   src/gen3/text.rs              Gen 3 text decoder (Western and Japanese, from pret charmap.txt)
   src/gen3/spoiler_log.rs       spoiler_log: starters, wild Pokémon per map, statics, trainers
+  src/gen3/save.rs              Gen 3 .sav: sections, checksums, money, box fainted Pokémon
 web/                            Vite + React + TypeScript frontend, imports web/src/pkg
 romentries/gen1..7_offsets.ini  offset data from UPR-FVX (license: section 8); only gen3 is used
 roms/                           local only, gitignored
@@ -98,6 +99,10 @@ Public WASM API:
   `ALL_OPTIONS` in `web/src/hooks/useRandomizerApp.ts`; `web/src/lib/wasm.ts` maps the
   camelCase fields.
 - `rom_info(&[u8]) -> String` (display name or `"Unknown ROM"`).
+- Save tools (`web/src/components/SaveTools.tsx`, independent of the loaded ROM):
+  `read_save(bytes) -> SaveSummary { game, money, party, fainted }` and
+  `edit_save(bytes, box_fainted, money: Option<u32>) -> Vec<u8>`. The edited save downloads
+  under its original name; bytes after the 128 KB (mGBA's clock data) are kept.
 
 ## 4. Pipeline and conventions
 
@@ -197,6 +202,18 @@ starters or statics are on; Rare Candies) → return the ROM.
   same game version, because the randomizers only change ROM data that is read after that point.
   Exception: the new-game PC items are copied into the save at new game, so they come from
   the save, not from the ROM's Rare Candy option.
+- **Save files (`save.rs`, pret `save.c`):** two slots of 14 × 4 KB sectors at `0x0000` and
+  `0xE000`; 3968 data bytes per sector, footer: section ID `u16` `0xFF4`, checksum `u16` `0xFF6`
+  (sum of `u32` words, high + low half), signature `0x08012025` `0xFF8`, counter `u32` `0xFFC`.
+  Sections are rotated, so look them up by ID: 0 SaveBlock2, 1–4 SaveBlock1, 5–13 PC storage.
+  The game zeroes a sector before writing, so the checksum over all 3968 bytes equals the one
+  over the real size. Game: SaveBlock2 `0xAC` is 0 for RS, 1 for FRLG, a random key in Emerald.
+  SaveBlock1: party count `0x234` (FRLG `0x34`), party 4 bytes later (6 × 100 bytes), money
+  right after the party (`0x490`, FRLG `0x290`), XORed with SaveBlock2 `0xAC` (Emerald) or
+  `0xF20` (FRLG). PC storage: `currentBox`, then 14 × 30 box Pokémon of 80 bytes from offset 4
+  (they can straddle sectors). A box Pokémon is the first 80 bytes of a party Pokémon; party HP
+  is a `u16` at `+86`, the egg flag is bit 2 of byte `+19`. Checked on real Emerald saves
+  (money 3000 before the starter); party editing is tested on synthetic saves only.
 - **New-game PC items:** `PCPotionOffset` points at the PC item list: `item_id u16`,
   `quantity u16` slots ending with `{0, 0}`. Vanilla is Potion (13) × 1. A PC slot holds
   up to 999. Checked on Emerald (U) and Sapphire (U).
@@ -220,6 +237,8 @@ Done:
   Mossdeep Steven); each one can be toggled. Rules: no legendaries, similar strength, unique
   wild Pokémon, legendaries only swap with legendaries.
 - Extras: 999 Rare Candies in the starting PC; a spoiler log per ROM.
+- Save tools: move fainted party Pokémon into the PC, set the money (also for a start save,
+  which gives every run that start money).
 - Download: as many ROMs as the user picks (up to 50 for GBA) with consecutive seeds as one
   ZIP, optionally with a copy of a start save per ROM (made before the starter choice, so
   "Continue" starts the next run).
@@ -245,8 +264,6 @@ A feature is only done when it works on every supported version, or the gap is l
    - FRLG: Pokémon outside the Kanto Dex need the National Dex for some evolutions (UPR offers
      a National Dex tweak, `NationalDexTweakPossible`).
 2. **Nuzlocke features**, easiest first:
-   - custom start money (fixed-offset patch)
-   - save-file editor that auto-boxes fainted party members (`.sav`, sector checksums; PKHeX as reference)
    - stretch: skip the intro and pre-fill name/gender. The start save already covers every run
      after the first; a real patch changes control flow (Birch's speech is C code, the starter
      choice a Route 101 script), so it needs research and in-emulator testing per version.

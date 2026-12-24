@@ -1,4 +1,4 @@
-import init, { Options, RomBatch, randomize_rom, rom_info } from "../pkg/core";
+import init, { Options, RomBatch, edit_save, randomize_rom, read_save, rom_info } from "../pkg/core";
 
 const UNKNOWN_ROM_NAME = "Unknown ROM";
 
@@ -92,6 +92,28 @@ export async function randomizeBatch(
     throw err;
   }
   return new Blob([zip, batch.finish() as BlobPart], { type: "application/zip" });
+}
+
+export interface SaveInfo {
+  game: string;
+  money: number;
+  party: number;
+  fainted: number;
+}
+
+/** Throws with a readable message if the file isn't a valid Gen 3 save. */
+export async function inspectSave(bytes: Uint8Array): Promise<SaveInfo> {
+  await ensureInit();
+  const summary = read_save(bytes);
+  const info = { game: summary.game, money: summary.money, party: summary.party, fainted: summary.fainted };
+  summary.free();
+  return info;
+}
+
+/** The save with fainted party Pokémon moved to the PC and/or the money set (`null` keeps it). */
+export async function editSave(bytes: Uint8Array, boxFainted: boolean, money: number | null): Promise<Uint8Array> {
+  await ensureInit();
+  return edit_save(bytes, boxFainted, money ?? undefined);
 }
 
 /** Largest batch for a ROM of this size: the ZIP stays under 1 GiB, and never more than 50 ROMs. */

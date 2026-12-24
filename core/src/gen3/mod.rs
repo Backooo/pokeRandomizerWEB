@@ -10,6 +10,7 @@ pub mod wild_encounters;
 pub mod constants;
 pub mod item_generator;
 pub mod obedience;
+pub mod save;
 pub mod species_pool;
 pub mod spoiler_log;
 pub mod text;

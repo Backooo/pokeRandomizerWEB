@@ -14,6 +14,7 @@ use crate::gen3::{
     item_generator::give_rare_candies,
     obedience::patch_mew_deoxys_obedience,
     read_legendary_ids, read_valid_species,
+    save::Save,
     species_pool::{SpeciesPool, find_base_stats_table, read_base_stat_totals},
     spoiler_log::spoiler_log,
     starters::{randomize_frlg_starters, randomize_starters},
@@ -146,6 +147,36 @@ impl RomBatch {
     pub fn finish(self) -> Vec<u8> {
         self.zip.finish()
     }
+}
+
+/// What a Gen 3 save holds, for the save tools on the page.
+#[wasm_bindgen(getter_with_clone)]
+pub struct SaveSummary {
+    pub game: String,
+    pub money: u32,
+    pub party: u32,
+    pub fainted: u32,
+}
+
+#[wasm_bindgen]
+pub fn read_save(save: Vec<u8>) -> Result<SaveSummary, JsValue> {
+    let save = Save::parse(save).map_err(JsValue::from_str)?;
+    let (party, fainted) = save.party_summary();
+    Ok(SaveSummary { game: save.game.name().to_string(), money: save.money(), party: party as u32, fainted: fainted as u32 })
+}
+
+/// Moves fainted party Pokémon into the PC (if `box_fainted`) and sets the money (if given, at
+/// most 999,999). Returns the edited save; trailing emulator data after the 128 KB is kept.
+#[wasm_bindgen]
+pub fn edit_save(save: Vec<u8>, box_fainted: bool, money: Option<u32>) -> Result<Vec<u8>, JsValue> {
+    let mut save = Save::parse(save).map_err(JsValue::from_str)?;
+    if box_fainted {
+        save.box_fainted().map_err(JsValue::from_str)?;
+    }
+    if let Some(money) = money {
+        save.set_money(money);
+    }
+    Ok(save.into_bytes())
 }
 
 /// The work every ROM of one request shares: detection and the species pool.

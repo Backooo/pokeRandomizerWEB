@@ -492,8 +492,10 @@ A feature is only done when it works on every supported version, or the gap is l
    UPR patches nothing either. Not checked in-game.
 4. **Gen 5 gaps:** test on real ROMs first. Missing like Gen 4: Rare Candies, save tools; the
    type words in the starter text; B2W2 Habitat List (UPR doesn't write it either).
-5. **Gen 1/2 gaps:** test on real ROMs first. Missing: Gen 2 Rare Candies, save tools;
-   Crystal's Odd Egg stays vanilla.
+5. **Gen 1/2 gaps:** test on real ROMs first. Missing: save tools (a Game Boy save doesn't say
+   which game it belongs to, so the tools would need the ROM); Crystal's Odd Egg stays vanilla.
+   Gen 2 has no Rare Candy option: its PC starts empty (pokecrystal `_ResetWRAM` only clears
+   the lists), so there is no item to swap, and adding one means new code.
 
 Manual verification trick: in mGBA's memory viewer, a file offset `X` appears at address
 `0x08000000 + X`; the words are shown byte-reversed (little-endian).

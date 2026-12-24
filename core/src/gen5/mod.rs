@@ -2,29 +2,32 @@
 //! archives, starters in the `Scripts` NARC. Layouts from UPR-FVX (`Gen5RomHandler`).
 
 pub mod roamers;
+pub mod spoiler_log;
 
 use rand::{SeedableRng, rngs::StdRng};
 
 use crate::Options;
 use crate::bytes::{find_unique, read_u16, write_u16};
-use crate::nds::pokemon::randomize_statics;
+use crate::nds::pokemon::{DsTrainer, randomize_statics};
+use crate::nds::spoiler_log::{Area, Place};
 use crate::nds::{NdsRom, NdsView, lz, narc};
 use crate::species_pool::SpeciesPool;
 use crate::rom_registry::gen5::{Gen5Kind, Gen5RomInfo};
-use crate::tables::{Kind, Slot, Table, Width, randomize_tables};
+use crate::tables::{GRASS_RATES, Kind, SURFING_RATES, Slot, Table, Width, randomize_tables};
 
 pub const POKEMON_COUNT: u16 = 649;
 const SEASON_SIZE: usize = 232;
 /// Per season: grass, double grass, shaking grass, surfing, rippling water, fishing, fishing spots.
-const SLOT_SETS: [(Kind, usize); 7] = [
-    (Kind::Grass, 12),
-    (Kind::Grass, 12),
-    (Kind::Special, 12),
-    (Kind::Surfing, 5),
-    (Kind::Special, 5),
-    (Kind::Fishing, 5),
-    (Kind::Special, 5),
+const SLOT_SETS: [(Kind, usize, &str, &[u8]); 7] = [
+    (Kind::Grass, 12, "Grass/Cave", &GRASS_RATES),
+    (Kind::Grass, 12, "Doubles Grass", &GRASS_RATES),
+    (Kind::Special, 12, "Shaking Spots", &GRASS_RATES),
+    (Kind::Surfing, 5, "Surfing", &SURFING_RATES),
+    (Kind::Special, 5, "Surfing Spots", &SURFING_RATES),
+    (Kind::Fishing, 5, "Fishing", &[]),
+    (Kind::Special, 5, "Fishing Spots", &[]),
 ];
+const SEASONS: [&str; 4] = ["spring", "summer", "autumn", "winter"];
 const HIDDEN_HOLLOW_VERSION_SIZE: usize = 78; // 3 rarity groups of 26 bytes, 4 species each
 
 pub fn species_pool(rom: &[u8], info: &Gen5RomInfo, options: &Options) -> Result<SpeciesPool, String> {
@@ -32,26 +35,33 @@ pub fn species_pool(rom: &[u8], info: &Gen5RomInfo, options: &Options) -> Result
 }
 
 pub fn encounter_tables(view: NdsView, info: &Gen5RomInfo) -> Result<Vec<Table>, String> {
+    Ok(encounter_areas(view, info)?.into_iter().map(|a| a.table).collect())
+}
+
+pub fn encounter_areas(view: NdsView, info: &Gen5RomInfo) -> Result<Vec<Area>, String> {
     let rom = view.bytes;
     let slot = |offset| Slot { offset, width: Width::U16Forme };
-    let mut tables = Vec::new();
-    for member in view.narc_members(info.file("WildPokemon")?)? {
+    let mut areas = Vec::new();
+    for (index, member) in view.narc_members(info.file("WildPokemon")?)?.into_iter().enumerate() {
         // one season, or spring, summer, autumn and winter one after another
         let seasons = if member.len() >= 4 * SEASON_SIZE { 4 } else if member.len() >= SEASON_SIZE { 1 } else { 0 };
-        for season in 0..seasons {
+        for (season, season_name) in SEASONS.iter().enumerate().take(seasons) {
             let base = member.start + season * SEASON_SIZE;
             let mut offset = base + 8;
-            for (set, (kind, count)) in SLOT_SETS.into_iter().enumerate() {
+            for (set, (kind, count, label, rates)) in SLOT_SETS.into_iter().enumerate() {
                 if rom[base + set] != 0 {
                     // 4 bytes per slot: u16 species (and forme), min level, max level
-                    tables.push(Table { banned: None, kind, slots: (0..count).map(|i| slot(offset + i * 4)).collect() });
+                    let slots: Vec<Slot> = (0..count).map(|i| slot(offset + i * 4)).collect();
+                    let levels = slots.iter().map(|s| (s.offset + 2, s.offset + 3)).collect();
+                    let label = if seasons == 4 { format!("{label} ({season_name})") } else { label.to_string() };
+                    areas.push(Area { table: Table { banned: None, kind, slots }, place: Place::WildSet(index), label, levels, rates });
                 }
                 offset += count * 4;
             }
         }
     }
     if let (Ok(path), Some(version)) = (info.file("HiddenHollows"), info.hidden_hollow_index) {
-        for member in view.narc_members(path)? {
+        for (hollow, member) in view.narc_members(path)?.into_iter().enumerate() {
             for group in 0..3 {
                 let start = member.start + version * HIDDEN_HOLLOW_VERSION_SIZE + group * 26;
                 let slots: Vec<Slot> = (0..4)
@@ -60,12 +70,14 @@ pub fn encounter_tables(view: NdsView, info: &Gen5RomInfo) -> Result<Vec<Table>,
                     .map(|offset| Slot { offset, width: Width::U16 })
                     .collect();
                 if !slots.is_empty() {
-                    tables.push(Table { banned: None, kind: Kind::Special, slots });
+                    let label = format!("Hidden Hollow {} (group {})", hollow + 1, group + 1);
+                    let table = Table { banned: None, kind: Kind::Special, slots };
+                    areas.push(Area { table, place: Place::Elsewhere, label, levels: Vec::new(), rates: &[] });
                 }
             }
         }
     }
-    Ok(tables)
+    Ok(areas)
 }
 
 pub fn randomize(rom: Vec<u8>, seed: u64, options: &Options, info: &Gen5RomInfo, pool: &SpeciesPool) -> Result<Vec<u8>, String> {
@@ -153,26 +165,17 @@ fn replace_starter_graphics(nds: &mut NdsRom, info: &Gen5RomInfo, starters: [u16
 /// `trpoke` entries: difficulty, ability/gender, `u16` level, `u16` species, `u16` forme, then an
 /// item and 4 moves if the `trdata` flags say so. B2W2's Driftveil tournament (PWT) teams sit in
 /// their own NARC with the species at offset 0 of each member.
+/// `TrainerPokemon` entries: difficulty, ability/gender, `u16` level, `u16` species, `u16` forme,
+/// then an item and 4 moves if the `TrainerData` flags say so.
+fn trainers(view: NdsView, info: &Gen5RomInfo) -> Result<Vec<DsTrainer>, String> {
+    crate::nds::pokemon::trainers(view, info.file("TrainerData")?, info.file("TrainerPokemon")?, 8, 8)
+}
+
 fn randomize_trainers(nds: &mut NdsRom, info: &Gen5RomInfo, pool: &SpeciesPool, rng: &mut StdRng) -> Result<(), String> {
     let view = nds.view();
-    let trainers = view.narc_members(info.file("TrainerData")?)?;
-    let teams = view.narc_members(info.file("TrainerPokemon")?)?;
-    let mut fields = Vec::new(); // (species offset, forme offset)
-    for (trainer, team) in trainers.iter().zip(&teams).skip(1) {
-        if trainer.len() < 4 {
-            continue;
-        }
-        let flags = nds.bytes[trainer.start];
-        let count = nds.bytes[trainer.start + 3] as usize;
-        let size = 8 + if flags & 2 != 0 { 2 } else { 0 } + if flags & 1 != 0 { 8 } else { 0 };
-        for i in 0..count {
-            let entry = team.start + i * size;
-            if entry + 8 > team.end {
-                break;
-            }
-            fields.push((entry + 4, Some(entry + 6)));
-        }
-    }
+    // (species offset, forme offset)
+    let mut fields: Vec<(usize, Option<usize>)> =
+        trainers(view, info)?.into_iter().flat_map(|t| t.team).map(|entry| (entry + 4, Some(entry + 6))).collect();
     if info.kind == Gen5Kind::Black2White2
         && let Ok(path) = info.file("DriftveilPokemon")
     {

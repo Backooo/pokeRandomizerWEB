@@ -54,3 +54,32 @@ pub fn randomize_statics(nds: &mut NdsRom, scripts_narc: &str, statics: &[DsStat
     }
     Ok(())
 }
+
+/// A trainer and the start of each team entry; in both generations the entry has the level as a
+/// `u16` at +2 and the species (forme above) at +4.
+pub struct DsTrainer {
+    /// The trainer's index, which is also its name's index in the text.
+    pub index: usize,
+    pub class: u8,
+    pub team: Vec<usize>,
+}
+
+/// `TrainerData` member i: flags at 0 (1: moves, 2: items), class at 1, team size at 3;
+/// `TrainerPokemon` member i: the team, `base_size` bytes per entry plus the item and moves.
+/// Entries shorter than `needed` bytes are cut off. Member 0 is a placeholder.
+pub fn trainers(view: NdsView, data_narc: &str, pokemon_narc: &str, base_size: usize, needed: usize) -> Result<Vec<DsTrainer>, String> {
+    let rom = view.bytes;
+    let trainers = view.narc_members(data_narc)?;
+    let teams = view.narc_members(pokemon_narc)?;
+    let mut list = Vec::new();
+    for (index, (trainer, team)) in trainers.iter().zip(&teams).enumerate().skip(1) {
+        if trainer.len() < 4 {
+            continue;
+        }
+        let flags = rom[trainer.start];
+        let size = base_size + if flags & 2 != 0 { 2 } else { 0 } + if flags & 1 != 0 { 8 } else { 0 };
+        let entries = (0..rom[trainer.start + 3] as usize).map(|i| team.start + i * size).take_while(|&entry| entry + needed <= team.end);
+        list.push(DsTrainer { index, class: rom[trainer.start + 1], team: entries.collect() });
+    }
+    Ok(list)
+}

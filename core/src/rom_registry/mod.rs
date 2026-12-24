@@ -18,8 +18,27 @@ pub const DS_LISTS: &[(&str, &str)] = &[
 /// A DS scripted encounter: the species sits as a `u16` at every `(Scripts member, offset)`, and
 /// each forme byte is reset when the species changes.
 pub struct DsStatic {
+    /// The ini line's comment ("Dialga").
+    pub name: String,
     pub species: Vec<(u16, usize)>,
     pub forme: Vec<(u16, usize)>,
+}
+
+/// Members of the DS text NARC that the spoiler log reads.
+pub struct DsText {
+    pub pokemon_names: usize,
+    pub trainer_names: usize,
+    pub trainer_classes: usize,
+    pub map_names: usize,
+}
+
+fn ds_text(content: &str) -> Option<DsText> {
+    Some(DsText {
+        pokemon_names: ini_number(content, "PokemonNamesTextOffset")?,
+        trainer_names: ini_number(content, "TrainerNamesTextOffset")?,
+        trainer_classes: ini_number(content, "TrainerClassesTextOffset")?,
+        map_names: ini_number(content, "MapNamesTextOffset")?,
+    })
 }
 
 /// A roaming Pokémon: its species is a `u16` at every code offset (ARM9 in Gen 4, the roamer
@@ -72,7 +91,11 @@ fn ds_statics(content: &str, prefixes: &[&str]) -> Vec<DsStatic> {
     content
         .lines()
         .filter(|line| prefixes.iter().any(|prefix| line.starts_with(prefix)))
-        .map(|line| DsStatic { species: parse_file_offsets(line, "Species"), forme: parse_file_offsets(line, "Forme") })
+        .map(|line| DsStatic {
+            name: line.split_once("//").map_or("", |(_, name)| name.trim()).to_string(),
+            species: parse_file_offsets(line, "Species"),
+            forme: parse_file_offsets(line, "Forme"),
+        })
         .filter(|s| !s.species.is_empty())
         .collect()
 }

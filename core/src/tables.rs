@@ -44,6 +44,61 @@ pub struct Table {
     pub banned: Option<u16>,
 }
 
+/// Grass rates in percent from Gen 3 on (12 slots), and the surfing rates (5 slots).
+pub const GRASS_RATES: [u8; 12] = [20, 20, 10, 10, 10, 10, 5, 5, 4, 4, 1, 1];
+pub const SURFING_RATES: [u8; 5] = [60, 30, 5, 4, 1];
+
+/// A wild table and what a spoiler log shows about it.
+pub struct Area<P> {
+    pub table: Table,
+    /// Where it is; each generation finds its map names differently.
+    pub place: P,
+    pub label: String,
+    /// Each slot's minimum and maximum level byte; empty where the slots hold no levels.
+    pub levels: Vec<(usize, usize)>,
+    /// Each slot's chance in percent; empty where it isn't fixed.
+    pub rates: &'static [u8],
+}
+
+impl<P> Area<P> {
+    /// One entry per species, most likely first: summed chance and level range.
+    pub fn summarize(&self, rom: &[u8], name: impl Fn(u16) -> String) -> String {
+        let mut rows: Vec<(u16, u32, u8, u8)> = Vec::new(); // species, chance, min level, max level
+        for (i, &slot) in self.table.slots.iter().enumerate() {
+            if slot.offset + 2 > rom.len() {
+                continue;
+            }
+            let species = read_species(rom, slot);
+            let rate = self.rates.get(i).copied().unwrap_or(0) as u32;
+            let (min, max) = self.levels.get(i).map_or((0, 0), |&(min, max)| {
+                (rom.get(min).copied().unwrap_or(0), rom.get(max).copied().unwrap_or(0))
+            });
+            match rows.iter_mut().find(|row| row.0 == species) {
+                Some(row) => {
+                    row.1 += rate;
+                    row.2 = row.2.min(min);
+                    row.3 = row.3.max(max);
+                }
+                None => rows.push((species, rate, min, max)),
+            }
+        }
+        rows.sort_by_key(|row| std::cmp::Reverse(row.1)); // stable: equal chances keep their slot order
+        rows.iter()
+            .map(|&(species, chance, min, max)| {
+                let mut entry = name(species);
+                if !self.rates.is_empty() {
+                    entry += &format!(" {chance}%");
+                }
+                if !self.levels.is_empty() {
+                    entry += &if min == max { format!(" Lv{min}") } else { format!(" Lv{min}-{max}") };
+                }
+                entry
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+}
+
 pub fn read_species(rom: &[u8], slot: Slot) -> u16 {
     if slot.width == Width::U8 {
         return rom[slot.offset] as u16;
@@ -136,6 +191,19 @@ mod tests {
         let all: HashSet<u16> = [s[0], s[2], s[3], s[5], surf].into_iter().collect();
         assert_eq!(all.len(), 5, "no species in two tables");
         assert_eq!(&rom[22..24], &[0, 0], "u32 slots keep a clean high half");
+    }
+
+    #[test]
+    fn a_summary_merges_slots_of_one_species_and_orders_by_chance() {
+        let (rom, tables) = tables();
+        let mut rom = rom;
+        rom[30] = 3;
+        rom[31] = 5;
+        let table = Table { banned: None, kind: Kind::Grass, slots: tables[1].slots.clone() };
+        let area = Area { table, place: (), label: String::new(), levels: vec![(30, 30), (30, 31), (31, 31)], rates: &[10, 10, 30] };
+        assert_eq!(area.summarize(&rom, |s| format!("#{s}")), "#2 30% Lv5, #1 20% Lv3-5");
+        let plain = Area { levels: Vec::new(), rates: &[], ..area };
+        assert_eq!(plain.summarize(&rom, |s| format!("#{s}")), "#1, #2");
     }
 
     #[test]

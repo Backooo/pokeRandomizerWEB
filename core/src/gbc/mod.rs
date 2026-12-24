@@ -92,17 +92,8 @@ pub fn species_pool(rom: &[u8], info: &GbcRomInfo, options: &Options) -> Result<
     Ok(SpeciesPool::new(species, totals, legendary_ids))
 }
 
-/// A wild table and what the spoiler log shows about it.
-struct Area {
-    pub table: Table,
-    /// The maps that use it (Gen 1: group 0 and the map ID); none for fishing groups and trees.
-    pub maps: Vec<(u8, u8)>,
-    pub label: String,
-    /// Where each slot's level lies relative to its species byte.
-    pub level: isize,
-    /// Each slot's chance in percent, where it is fixed.
-    pub rates: &'static [u8],
-}
+/// The maps that use a table (Gen 1: group 0 and the map ID); none for fishing groups and trees.
+type Area = crate::tables::Area<Vec<(u8, u8)>>;
 
 const GEN1_GRASS_RATES: [u8; 10] = [20, 20, 15, 10, 10, 10, 5, 5, 4, 1];
 const GEN2_GRASS_RATES: [u8; 7] = [30, 30, 20, 10, 5, 4, 1];
@@ -128,8 +119,11 @@ const HEADBUTT_CRYSTAL: [&str; 13] = [
     "Headbutt (Ilex Forest) (common)", "Headbutt (Ilex Forest) (rare)", "Rock Smash",
 ];
 
-fn area(kind: Kind, slots: Vec<Slot>, banned: Option<u16>, map: Option<(u8, u8)>, label: &str, level: isize, rates: &'static [u8]) -> Area {
-    Area { table: Table { kind, slots, banned }, maps: map.into_iter().collect(), label: label.to_string(), level, rates }
+/// `level`: where each slot's level bytes (minimum, maximum) lie relative to its species byte.
+fn area(kind: Kind, slots: Vec<Slot>, banned: Option<u16>, map: Option<(u8, u8)>, label: &str, level: (isize, isize), rates: &'static [u8]) -> Area {
+    let at = |slot: &Slot, delta| slot.offset.saturating_add_signed(delta);
+    let levels = slots.iter().map(|slot| (at(slot, level.0), at(slot, level.1))).collect();
+    Area { table: Table { kind, slots, banned }, place: map.into_iter().collect(), label: label.to_string(), levels, rates }
 }
 
 fn wild_areas(rom: &[u8], info: &GbcRomInfo) -> Result<Vec<Area>, String> {
@@ -147,7 +141,7 @@ fn gen1_areas(rom: &[u8], info: &GbcRomInfo) -> Result<Vec<Area>, String> {
         let mut offset = table;
         let map_id = Some((0, map as u8));
         match seen.get(&table) {
-            Some(shared) => areas[shared.clone()].iter_mut().for_each(|a: &mut Area| a.maps.push((0, map as u8))),
+            Some(shared) => areas[shared.clone()].iter_mut().for_each(|a: &mut Area| a.place.push((0, map as u8))),
             None => {
                 let first = areas.len();
                 let banned = if POKEMON_TOWER_MAPS.contains(&map) { marowak } else { None };
@@ -157,7 +151,7 @@ fn gen1_areas(rom: &[u8], info: &GbcRomInfo) -> Result<Vec<Area>, String> {
                     offset += 1;
                     if rate > 0 {
                         let slots = (0..10).map(|i| slot(offset + i * 2 + 1)).collect();
-                        areas.push(area(kind, slots, banned, map_id, label, -1, &GEN1_GRASS_RATES));
+                        areas.push(area(kind, slots, banned, map_id, label, (-1, -1), &GEN1_GRASS_RATES));
                         offset += 20;
                     }
                 }
@@ -168,7 +162,7 @@ fn gen1_areas(rom: &[u8], info: &GbcRomInfo) -> Result<Vec<Area>, String> {
         map += 1;
     }
     // fishing never gets the ghost's species either (UPR's rule)
-    let fishing = |slots: Vec<Slot>, map, label, level| area(Kind::Fishing, slots, marowak, map, label, level, &[]);
+    let fishing = |slots: Vec<Slot>, map, label, level: isize| area(Kind::Fishing, slots, marowak, map, label, (level, level), &[]);
     areas.push(fishing(vec![slot(info.old_rod + 1)], None, "Old Rod", 1));
     areas.push(fishing(vec![slot(info.good_rod + 1), slot(info.good_rod + 3)], None, "Good Rod", -1));
     let mut pos = info.super_rod;
@@ -184,7 +178,7 @@ fn gen1_areas(rom: &[u8], info: &GbcRomInfo) -> Result<Vec<Area>, String> {
             let data = read_pointer(rom, pos)?;
             pos += 2;
             match seen_areas.get(&data) {
-                Some(&shared) => areas[shared].maps.extend(map),
+                Some(&shared) => areas[shared].place.extend(map),
                 None => {
                     seen_areas.insert(data, areas.len());
                     let count = byte(rom, data)? as usize;
@@ -206,7 +200,7 @@ fn gen2_areas(rom: &[u8], info: &GbcRomInfo) -> Result<Vec<Area>, String> {
             let map = Some((byte(rom, pos)?, byte(rom, pos + 1)?));
             for (time, name) in TIMES_OF_DAY.iter().enumerate() {
                 let slots = (0..7).map(|i| slot(pos + 5 + time * 14 + i * 2 + 1)).collect();
-                areas.push(area(Kind::Grass, slots, None, map, &format!("Grass ({name})"), -1, &GEN2_GRASS_RATES));
+                areas.push(area(Kind::Grass, slots, None, map, &format!("Grass ({name})"), (-1, -1), &GEN2_GRASS_RATES));
             }
             pos += 47;
         }
@@ -214,7 +208,7 @@ fn gen2_areas(rom: &[u8], info: &GbcRomInfo) -> Result<Vec<Area>, String> {
         while byte(rom, pos)? != 0xFF {
             let map = Some((byte(rom, pos)?, byte(rom, pos + 1)?));
             let slots = (0..3).map(|i| slot(pos + 3 + i * 2 + 1)).collect();
-            areas.push(area(Kind::Surfing, slots, None, map, "Surfing", -1, &GEN2_WATER_RATES));
+            areas.push(area(Kind::Surfing, slots, None, map, "Surfing", (-1, -1), &GEN2_WATER_RATES));
             pos += 9;
         }
         pos += 1;
@@ -225,11 +219,11 @@ fn gen2_areas(rom: &[u8], info: &GbcRomInfo) -> Result<Vec<Area>, String> {
     byte(rom, time_of_day + 11 * 8 - 1)?;
     for (group, name) in FISHING_GROUPS.iter().enumerate() {
         let species = (0..11).map(|i| info.fishing + (group * 11 + i) * 3 + 1).filter(|&o| rom[o] != 0);
-        areas.push(area(Kind::Fishing, species.map(slot).collect(), None, None, &format!("Fishing {name}"), 1, &[]));
+        areas.push(area(Kind::Fishing, species.map(slot).collect(), None, None, &format!("Fishing {name}"), (1, 1), &[]));
     }
     for group in 0..11 {
         let slots = (0..4).map(|i| slot(time_of_day + group * 8 + i * 2)).collect();
-        areas.push(area(Kind::Fishing, slots, None, None, &format!("Time-specific fishing {}", group + 1), 1, &[]));
+        areas.push(area(Kind::Fishing, slots, None, None, &format!("Time-specific fishing {}", group + 1), (1, 1), &[]));
     }
     let mut pos = info.headbutt;
     let names: &[&str] = if info.signature == "BYTE" { &HEADBUTT_CRYSTAL } else { &HEADBUTT_GS };
@@ -241,7 +235,7 @@ fn gen2_areas(rom: &[u8], info: &GbcRomInfo) -> Result<Vec<Area>, String> {
         }
         pos += 1;
         let label = names.get(n).map_or_else(|| format!("Headbutt {}", n + 1), |name| name.to_string());
-        areas.push(area(Kind::Special, slots, None, None, &label, 1, &[]));
+        areas.push(area(Kind::Special, slots, None, None, &label, (1, 1), &[]));
     }
     let mut pos = info.bug_contest;
     let mut slots = Vec::new();
@@ -249,7 +243,7 @@ fn gen2_areas(rom: &[u8], info: &GbcRomInfo) -> Result<Vec<Area>, String> {
         slots.push(slot(pos + 1)); // (?, species, min level, max level)
         pos += 4;
     }
-    areas.push(area(Kind::Special, slots, None, None, "Bug Catching Contest", 1, &[]));
+    areas.push(area(Kind::Special, slots, None, None, "Bug Catching Contest", (1, 2), &[]));
     areas.retain(|a| !a.table.slots.is_empty());
     Ok(areas)
 }

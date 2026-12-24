@@ -3,14 +3,15 @@
 
 pub mod encounters;
 pub mod roamers;
+pub mod spoiler_log;
 mod starter_scripts;
 
 use rand::{SeedableRng, rngs::StdRng};
 
 use crate::Options;
 use crate::bytes::{find_unique, read_u16, write_u16};
-use crate::nds::NdsRom;
-use crate::nds::pokemon::randomize_statics;
+use crate::nds::pokemon::{DsTrainer, randomize_statics};
+use crate::nds::{NdsRom, NdsView};
 use crate::rom_registry::gen4::{Gen4Kind, Gen4RomInfo};
 use crate::species_pool::SpeciesPool;
 use crate::tables::randomize_tables;
@@ -102,27 +103,13 @@ fn randomize_hgss_starters(nds: &mut NdsRom, cries_overlay: u32, pool: &SpeciesP
 /// `trpoke` holds each trainer's team back to back: difficulty, ability/gender, `u16` level,
 /// species (low 9 bits) with the forme above, then an item and 4 moves if the `trdata` flags say
 /// so, plus 2 more bytes outside Diamond/Pearl.
+fn trainers(view: NdsView, info: &Gen4RomInfo) -> Result<Vec<DsTrainer>, String> {
+    let base = if info.kind == Gen4Kind::DiamondPearl { 6 } else { 8 };
+    crate::nds::pokemon::trainers(view, info.file("TrainerData")?, info.file("TrainerPokemon")?, base, 6)
+}
+
 fn randomize_trainers(nds: &mut NdsRom, info: &Gen4RomInfo, pool: &SpeciesPool, rng: &mut StdRng) -> Result<(), String> {
-    let view = nds.view();
-    let trainers = view.narc_members(info.file("TrainerData")?)?;
-    let teams = view.narc_members(info.file("TrainerPokemon")?)?;
-    let tail = if info.kind == Gen4Kind::DiamondPearl { 0 } else { 2 };
-    let mut species_fields = Vec::new();
-    for (trainer, team) in trainers.iter().zip(&teams).skip(1) {
-        if trainer.len() < 4 {
-            continue;
-        }
-        let flags = nds.bytes[trainer.start];
-        let count = nds.bytes[trainer.start + 3] as usize;
-        let size = 6 + if flags & 2 != 0 { 2 } else { 0 } + if flags & 1 != 0 { 8 } else { 0 } + tail;
-        for i in 0..count {
-            let entry = team.start + i * size;
-            if entry + 6 > team.end {
-                break;
-            }
-            species_fields.push(entry + 4);
-        }
-    }
+    let species_fields: Vec<usize> = trainers(nds.view(), info)?.into_iter().flat_map(|t| t.team).map(|entry| entry + 4).collect();
     for position in species_fields {
         let original = nds.bytes[position] as u16 | ((nds.bytes[position + 1] & 1) as u16) << 8;
         // writing the whole u16 also clears the forme bits, which belonged to the old species

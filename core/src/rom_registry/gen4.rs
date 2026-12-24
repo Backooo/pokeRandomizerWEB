@@ -4,7 +4,7 @@
 use std::sync::OnceLock;
 
 use super::{DsStatic, ds_files, ds_statics, friendly_name};
-use super::{DS_LISTS, DsRoamer, ds_roamers, hex_bytes, ini_number};
+use super::{DS_LISTS, DsRoamer, DsText, ds_roamers, ds_text, hex_bytes, ini_number};
 use crate::ini::{parse_field, resolve_copy_from, split_section};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -39,6 +39,10 @@ pub struct Gen4RomInfo {
     /// after the bytes `TCMCopyingPrefix`; the patch expects exactly that layout.
     pub arm9_extension: usize,
     pub tcm_prefix: Vec<u8>,
+    pub text: Option<DsText>,
+    /// `MapTableARM9Offset`: 24 bytes per map; the map name index is `map_name_index_size` bytes.
+    pub map_table: Option<usize>,
+    pub map_name_index_size: usize,
 }
 
 impl Gen4RomInfo {
@@ -81,6 +85,9 @@ fn parse_rom_info(section: &str, content: &str) -> Option<Gen4RomInfo> {
         },
         arm9_extension: ini_number(content, "Arm9PatchExtensionSize").unwrap_or(0) + ini_number(content, "Arm9RepointExtensionSize").unwrap_or(0),
         tcm_prefix: parse_field(content, "TCMCopyingPrefix").map(hex_bytes).unwrap_or_default(),
+        text: ds_text(content),
+        map_table: ini_number(content, "MapTableARM9Offset"),
+        map_name_index_size: ini_number(content, "MapTableNameIndexSize").unwrap_or(1),
     })
 }
 

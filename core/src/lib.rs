@@ -198,9 +198,8 @@ impl RomBatch {
             let log = match self.game {
                 Game::Gen3(info) => spoiler_log(&rom, info, &title),
                 Game::Gbc(info) => gbc::spoiler_log::spoiler_log(&rom, info, &title),
-                Game::Gen4(_) | Game::Gen5(_) => {
-                    format!("{}\n\nSpoiler logs aren't available for DS games yet.\n", title)
-                }
+                Game::Gen4(info) => gen4::spoiler_log::spoiler_log(&rom, info, &title),
+                Game::Gen5(info) => gen5::spoiler_log::spoiler_log(&rom, info, &title),
             };
             piece.extend(self.zip.add(&format!("{stem}.txt"), log.as_bytes()).map_err(JsValue::from_str)?);
         }

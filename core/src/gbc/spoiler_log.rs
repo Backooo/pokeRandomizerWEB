@@ -4,7 +4,7 @@
 use std::fmt::Write;
 
 use super::text::Charset;
-use super::{Area, TEXT_END, read_pointer, trainers, wild_areas};
+use super::{TEXT_END, read_pointer, trainers, wild_areas};
 use crate::rom_registry::gbc::GbcRomInfo;
 
 /// Gen 1's first maps (towns and routes) have a name entry each; later entries name map ranges.
@@ -85,35 +85,6 @@ impl Names<'_> {
     }
 }
 
-/// One entry per species: summed chance (where the slots have fixed rates) and level range.
-fn summarize(rom: &[u8], area: &Area, names: &Names) -> String {
-    let mut rows: Vec<(u8, u32, u8, u8)> = Vec::new(); // species, chance, min level, max level
-    for (i, slot) in area.table.slots.iter().enumerate() {
-        let (Some(&species), Some(&level)) = (rom.get(slot.offset), slot.offset.checked_add_signed(area.level).and_then(|o| rom.get(o)))
-        else {
-            continue;
-        };
-        let rate = area.rates.get(i).copied().unwrap_or(0) as u32;
-        match rows.iter_mut().find(|row| row.0 == species) {
-            Some(row) => {
-                row.1 += rate;
-                row.2 = row.2.min(level);
-                row.3 = row.3.max(level);
-            }
-            None => rows.push((species, rate, level, level)),
-        }
-    }
-    rows.sort_by_key(|row| std::cmp::Reverse(row.1)); // stable: equal chances keep their slot order
-    rows.iter()
-        .map(|&(species, chance, min, max)| {
-            let chance = if area.rates.is_empty() { String::new() } else { format!(" {chance}%") };
-            let levels = if min == max { format!("Lv{min}") } else { format!("Lv{min}-{max}") };
-            format!("{}{} {}", names.species(species), chance, levels)
-        })
-        .collect::<Vec<_>>()
-        .join(", ")
-}
-
 pub fn spoiler_log(rom: &[u8], info: &GbcRomInfo, title: &str) -> String {
     let names = Names { rom, info, chars: Charset::new(info.text_table.as_deref()) };
     let mut log = String::new();
@@ -130,10 +101,10 @@ pub fn spoiler_log(rom: &[u8], info: &GbcRomInfo, title: &str) -> String {
             // areas of the same maps under one heading (Gen 2 lists surfing apart from grass)
             let mut groups: Vec<(&[MapId], Vec<String>)> = Vec::new();
             for area in &areas {
-                let line = format!("  {}: {}", area.label, summarize(rom, area, &names));
-                match groups.iter_mut().find(|(maps, _)| *maps == &area.maps[..]) {
+                let line = format!("  {}: {}", area.label, area.summarize(rom, |id| names.species(id as u8)));
+                match groups.iter_mut().find(|(maps, _)| *maps == &area.place[..]) {
                     Some((_, lines)) => lines.push(line),
-                    None => groups.push((&area.maps, vec![line])),
+                    None => groups.push((&area.place, vec![line])),
                 }
             }
             let mut headings: Vec<String> = Vec::new();

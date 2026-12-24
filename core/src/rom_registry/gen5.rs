@@ -4,7 +4,7 @@
 use std::sync::OnceLock;
 
 use super::{DsStatic, ds_files, ds_statics, friendly_name};
-use super::{DS_LISTS, DsRoamer, ds_roamers, hex_bytes, ini_number};
+use super::{DS_LISTS, DsRoamer, DsText, ds_roamers, ds_text, hex_bytes, ini_number};
 use crate::ini::{parse_field, parse_file_offsets, parse_number, resolve_copy_from, split_section};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -31,6 +31,7 @@ pub struct Gen5RomInfo {
     pub roamer_overlay: Option<u32>,
     /// `GetRoamerFlagOffsetStartOffset`: the overlay function UPR-FVX patches.
     pub roamer_flag_function: Option<usize>,
+    pub text: Option<DsText>,
 }
 
 impl Gen5RomInfo {
@@ -63,6 +64,7 @@ fn parse_rom_info(section: &str, content: &str) -> Option<Gen5RomInfo> {
         roamers: ds_roamers(content),
         roamer_overlay: ini_number(content, "RoamerOvlNumber").map(|n| n as u32),
         roamer_flag_function: ini_number(content, "GetRoamerFlagOffsetStartOffset"),
+        text: ds_text(content),
     })
 }
 

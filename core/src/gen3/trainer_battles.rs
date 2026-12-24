@@ -12,7 +12,6 @@ pub struct TrainerHeader {
 }
 
 pub struct TrainerPokemon {
-    #[allow(dead_code)] // needed for level caps in the spoiler log
     pub level: u8,
     pub species: u16,
 }

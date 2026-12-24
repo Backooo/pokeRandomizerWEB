@@ -30,6 +30,7 @@ const RULES: Choice[] = [
 // changes to the game itself, nothing random
 const EXTRAS: Choice[] = [
   { key: "rareCandies", title: "999 Rare Candies", description: "Your starting PC holds them instead of a Potion" },
+  { key: "spoilerLog", title: "Spoiler log", description: "A .txt per ROM: every route, starter, static & trainer team" },
 ];
 
 export function OptionsPanel({ value, onChange, disabled }: OptionsPanelProps) {

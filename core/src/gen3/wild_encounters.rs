@@ -16,7 +16,6 @@ impl HasSpecies for WildPokemon {
 
 pub struct WildPokemonHeader {
     pub map_group: u8,
-    #[allow(dead_code)] // map_group + map_num identify the route, needed for the spoiler log
     pub map_num: u8,
     pub land_mons_offset: Option<u32>,
     pub water_mons_offset: Option<u32>,
@@ -41,11 +40,9 @@ pub struct WildPokemonInfo {
 }
 
 pub struct WildPokemon {
-    #[allow(dead_code)] // level ranges belong in the spoiler log
-    min_level: u8,
-    #[allow(dead_code)]
-    max_level: u8,
-    species: u16,
+    pub min_level: u8,
+    pub max_level: u8,
+    pub species: u16,
 }
 
 /// Reads a GBA pointer as a file offset; a null pointer means the map has no such table.

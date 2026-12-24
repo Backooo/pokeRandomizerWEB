@@ -62,6 +62,8 @@ core/                           Rust crate (cdylib + rlib): wasm-bindgen, crc32f
   src/gen3/trainer_battles.rs   trainer table + Mossdeep Steven
   src/gen3/item_generator.rs    give_rare_candies (new-game PC item)
   src/gen3/obedience.rs         patch_mew_deoxys_obedience
+  src/gen3/text.rs              Gen 3 text decoder (Western and Japanese, from pret charmap.txt)
+  src/gen3/spoiler_log.rs       spoiler_log: starters, wild Pokémon per map, statics, trainers
 web/                            Vite + React + TypeScript frontend, imports web/src/pkg
 romentries/gen1..7_offsets.ini  offset data from UPR-FVX (license: section 8); only gen3 is used
 roms/                           local only, gitignored
@@ -90,7 +92,8 @@ Public WASM API:
   The frontend uses the batch whenever more than one ROM or a start save is chosen.
 - `Options` fields: `randomize_wild_pokemon`, `randomize_starter`,
   `randomize_static_encounters`, `randomize_trainer_battles`, `ban_legendaries`,
-  `similar_strength`, `rare_candies_in_pc`. Defaults in `Options::new()` are mirrored by
+  `similar_strength`, `rare_candies_in_pc`, `spoiler_log` (only `RomBatch` adds the log, as
+  `<rom name>.txt` right after its ROM). Defaults in `Options::new()` are mirrored by
   `ALL_OPTIONS` in `web/src/hooks/useRandomizerApp.ts`; `web/src/lib/wasm.ts` maps the
   camelCase fields.
 - `rom_info(&[u8]) -> String` (display name or `"Unknown ROM"`).
@@ -173,6 +176,18 @@ starters or statics are on; Rare Candies) → return the ROM.
   entry earlier (entry 0 is empty). Base stat total = sum of the first 6 bytes. Emerald (U):
   `0x3203CC`; Sapphire (U) `0x1FEBA8` matches its ini value. Similar strength: ±10 % of the
   original's total, widened by 5 % until at least 3 species qualify (UPR's approach).
+- **Names for the spoiler log** (all read from the ROM, so they come in the ROM's language):
+  - Species: the name table has no ini key for RS; it is found by its entry 0, which is
+    `PokemonNameLength - 1` × `?` (`0xAC`) plus `0xFF` (Emerald (U) `0x3185C8`, Sapphire (U)
+    `0x1F70FC`). Emerald/FRLG also point to it from `0x144`; RS don't.
+  - Maps: `MapHeaders` (`gMapGroups`) → group table → map header; byte `0x14` is the map
+    section ID. RSE: `MapLabels` are 8-byte region map entries with the name pointer at `+4`.
+    FRLG: `MapLabels` are plain name pointers starting at section `0x58` (from UPR, unverified).
+  - Trainers: name at entry `+4` (`TrainerNameLength`), class ID at `+1` indexes
+    `TrainerClassNames` (`TrainerClassNameLength` per entry). Japanese sections use
+    `TableFile=gba_jpn` and shorter lengths.
+  - Wild slot rates: land 20/20/10/10/10/10/5/5/4/4/1/1, water and Rock Smash 60/30/5/4/1,
+    fishing slots 0–1 Old Rod 70/30, 2–4 Good Rod 60/20/20, 5–9 Super Rod 40/40/15/4/1.
 - **Start save:** a save made before the starter choice works with every randomized ROM of the
   same game version, because the randomizers only change ROM data that is read after that point.
   Exception: the new-game PC items are copied into the save at new game, so they come from
@@ -198,7 +213,7 @@ Done:
   parsed at runtime from the embedded ini.
 - Randomizers: wild encounters, starters, static encounters, trainer teams (including
   Mossdeep Steven); each one can be toggled; optional legendary ban and similar strength.
-- Extras: 999 Rare Candies in the starting PC.
+- Extras: 999 Rare Candies in the starting PC; a spoiler log per ROM.
 - Download: as many ROMs as the user picks (up to 50 for GBA) with consecutive seeds as one
   ZIP, optionally with a copy of a start save per ROM (made before the starter choice, so
   "Continue" starts the next run).
@@ -224,7 +239,6 @@ A feature is only done when it works on every supported version, or the gap is l
    - FRLG: Pokémon outside the Kanto Dex need the National Dex for some evolutions (UPR offers
      a National Dex tweak, `NationalDexTweakPossible`).
 2. **Nuzlocke features**, easiest first:
-   - encounter planner / spoiler-log export (pure read-out of data we already parse)
    - custom start money (fixed-offset patch)
    - optional **no-duplicate-species** constraint (shared state across all randomize calls plus retry logic)
    - save-file editor that auto-boxes fainted party members (`.sav`, sector checksums; PKHeX as reference)

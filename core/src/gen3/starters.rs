@@ -12,6 +12,11 @@ pub fn randomize_starters(rom: &mut Vec<u8>, offset: usize, pool: &SpeciesPool, 
 
 /// Start of each Poké Ball script's species, relative to `StarterPokemon` (UPR-FVX `Gen3Constants`).
 const FRLG_STARTER_OFFSETS: [usize; 3] = [0, 515, 461];
+
+/// Where the three starters' species sit, for reading them back.
+pub fn starter_offsets(offset: usize, is_frlg: bool) -> [usize; 3] {
+    if is_frlg { FRLG_STARTER_OFFSETS.map(|o| offset + o) } else { [offset, offset + 2, offset + 4] }
+}
 /// 5 bytes after its own species, each script names the rival's pick: the next starter.
 const FRLG_RIVAL_PICK_OFFSET: usize = 5;
 

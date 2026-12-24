@@ -30,6 +30,7 @@ export interface RandomizeOptions {
   banLegendaries: boolean;
   similarStrength: boolean;
   rareCandies: boolean;
+  spoilerLog: boolean;
 }
 
 // the wasm side takes ownership of Options, so every call needs a fresh one
@@ -42,6 +43,7 @@ function toWasmOptions(options: RandomizeOptions): Options {
   wasmOptions.ban_legendaries = options.banLegendaries;
   wasmOptions.similar_strength = options.similarStrength;
   wasmOptions.rare_candies_in_pc = options.rareCandies;
+  wasmOptions.spoiler_log = options.spoilerLog;
   return wasmOptions;
 }
 

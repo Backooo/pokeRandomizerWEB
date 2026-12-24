@@ -3,7 +3,6 @@ use crate::gen3::species_pool::SpeciesPool;
 use crate::gen3::{read_u16, write_u16};
 
 pub struct StaticEncounter {
-    #[allow(dead_code)] // shown in the spoiler log later
     pub name: String,
     pub species_offsets: Vec<usize>,
 }

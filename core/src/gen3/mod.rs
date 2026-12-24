@@ -11,6 +11,8 @@ pub mod constants;
 pub mod item_generator;
 pub mod obedience;
 pub mod species_pool;
+pub mod spoiler_log;
+pub mod text;
 
 pub trait HasSpecies {
     fn species(&self) -> u16;

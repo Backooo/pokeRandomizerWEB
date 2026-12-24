@@ -15,6 +15,7 @@ use crate::gen3::{
     obedience::patch_mew_deoxys_obedience,
     read_valid_species,
     species_pool::{SpeciesPool, find_base_stats_table, read_base_stat_totals},
+    spoiler_log::spoiler_log,
     starters::{randomize_frlg_starters, randomize_starters},
     static_encounters::randomize_static_encounters,
     trainer_battles::{randomize_all_trainer_battles, randomize_mossdeep_steven},
@@ -41,6 +42,8 @@ pub struct Options {
     pub ban_legendaries: bool,
     pub similar_strength: bool,
     pub rare_candies_in_pc: bool,
+    /// Only `RomBatch` can add the log, as a `.txt` next to each ROM.
+    pub spoiler_log: bool,
 }
 
 #[wasm_bindgen]
@@ -55,7 +58,25 @@ impl Options {
             ban_legendaries: false,
             similar_strength: false,
             rare_candies_in_pc: false,
+            spoiler_log: false,
         }
+    }
+}
+
+impl Options {
+    /// The chosen options in a few words, for the spoiler log's title.
+    fn summary(&self) -> String {
+        let chosen = [
+            (self.randomize_wild_pokemon, "wild Pokémon"),
+            (self.randomize_starter, "starters"),
+            (self.randomize_static_encounters, "static encounters"),
+            (self.randomize_trainer_battles, "trainer teams"),
+            (self.ban_legendaries, "no legendaries"),
+            (self.similar_strength, "similar strength"),
+            (self.rare_candies_in_pc, "999 Rare Candies"),
+        ];
+        let names: Vec<&str> = chosen.iter().filter(|(on, _)| *on).map(|(_, name)| *name).collect();
+        if names.is_empty() { "nothing randomized".to_string() } else { names.join(", ") }
     }
 }
 
@@ -94,10 +115,18 @@ impl RomBatch {
     }
 
     /// The next piece: the ROM randomized with `seed`, stored as `name`. It is byte-identical
-    /// to `randomize_rom` with the same seed and options.
+    /// to `randomize_rom` with the same seed and options. With `spoiler_log` the piece also
+    /// holds the log, named like the ROM with `.txt`.
     pub fn add_rom(&mut self, name: &str, seed: u64) -> Result<Vec<u8>, JsValue> {
         let rom = randomize(self.rom.clone(), seed, &self.options, self.rom_info, &self.pool);
-        self.zip.add(name, &rom).map_err(JsValue::from_str)
+        let mut piece = self.zip.add(name, &rom).map_err(JsValue::from_str)?;
+        if self.options.spoiler_log {
+            let title = format!("{}, seed {}\nOptions: {}", self.rom_info.name, seed, self.options.summary());
+            let log = spoiler_log(&rom, self.rom_info, &title);
+            let log_name = format!("{}.txt", name.rsplit_once('.').map_or(name, |(stem, _)| stem));
+            piece.extend(self.zip.add(&log_name, log.as_bytes()).map_err(JsValue::from_str)?);
+        }
+        Ok(piece)
     }
 
     /// The next piece: any other file, e.g. a copy of the start save named like its ROM, which
@@ -192,6 +221,7 @@ mod tests {
             ban_legendaries: false,
             similar_strength: false,
             rare_candies_in_pc: false,
+            spoiler_log: false,
         };
         assert!(randomize_rom(rom.clone(), 7, everything_off).unwrap() == rom, "nothing selected, nothing changed");
     }
@@ -221,6 +251,30 @@ mod tests {
             assert!(entries[i * 2].1 == single, "seed {} in the batch must match a single download", seed);
             assert_eq!(entries[i * 2 + 1].1, save);
         }
+    }
+
+    #[test]
+    #[ignore = "requires a local Emerald (U) ROM file that is not checked into the repo"]
+    fn a_spoiler_log_follows_its_rom_and_lists_what_the_rom_holds() {
+        let rom = read_test_rom(EMERALD_U);
+        let mut options = Options::new();
+        options.spoiler_log = true;
+        let mut batch = RomBatch::new(rom.clone(), options).unwrap();
+        let mut zip = batch.add_rom("Emerald-seed9.gba", 9).unwrap();
+        zip.extend(batch.finish());
+
+        let entries = zip::read_stored_zip(&zip);
+        assert_eq!(entries[1].0, "Emerald-seed9.txt");
+        let log = String::from_utf8(entries[1].1.clone()).unwrap();
+        assert!(log.starts_with("Pokemon - Emerald Version (USA, Europe), seed 9\nOptions: wild Pokémon, starters"));
+
+        let randomized = &entries[0].1;
+        let info = lookup_rom(hash(&rom)).unwrap();
+        let names = crate::gen3::text::decode;
+        let species_table = 0x3185C8; // Emerald (U)
+        let starter = crate::gen3::read_u16(randomized, info.starter_pokemon_offset as usize);
+        let starter_name = names(randomized, species_table + starter as usize * 11, 11, false);
+        assert!(log.contains(&format!("STARTERS\n  {}, ", starter_name)), "log must show the randomized starter");
     }
 
     #[test]

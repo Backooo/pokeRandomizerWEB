@@ -19,6 +19,16 @@ pub struct RomInfo {
     pub pokedex_order_offset: u32,
     pub pokemon_count: u32,
     pub pc_potion_offset: u32,
+    /// Japanese ROMs use the kana character set and shorter names.
+    pub is_japanese: bool,
+    pub pokemon_name_length: usize,
+    pub trainer_name_length: usize,
+    pub trainer_class_names_offset: u32,
+    pub trainer_class_name_length: usize,
+    /// `gMapGroups`: pointers to each map group's list of map header pointers.
+    pub map_headers_offset: u32,
+    /// Map section names: RSE region map entries (8 bytes, name pointer at +4), FRLG name pointers.
+    pub map_labels_offset: u32,
 }
 
 const RAW_INI: &str = include_str!("../../../romentries/gen3_offsets.ini");
@@ -125,6 +135,8 @@ fn parse_rom_info(section_name: &str, section_content: &str) -> RomInfo {
         .unwrap();
 
     let pc_potion_offset = parse_hex_u32(parse_field(section_content, "PCPotionOffset").unwrap());
+    let number = |key: &str| -> usize { parse_field(section_content, key).unwrap().parse().unwrap() };
+    let hex = |key: &str| parse_hex_u32(parse_field(section_content, key).unwrap());
 
     let static_encounters = section_content
         .lines()
@@ -146,6 +158,13 @@ fn parse_rom_info(section_name: &str, section_content: &str) -> RomInfo {
         pokedex_order_offset,
         pokemon_count,
         pc_potion_offset,
+        is_japanese: parse_field(section_content, "TableFile") == Some("gba_jpn"),
+        pokemon_name_length: number("PokemonNameLength"),
+        trainer_name_length: number("TrainerNameLength"),
+        trainer_class_names_offset: hex("TrainerClassNames"),
+        trainer_class_name_length: number("TrainerClassNameLength"),
+        map_headers_offset: hex("MapHeaders"),
+        map_labels_offset: hex("MapLabels"),
     }
 }
 

@@ -1,0 +1,214 @@
+# pokeRandomizerWEB — Handover for Claude Code
+
+Browser-based Pokémon ROM randomizer, written in Rust (compiled to WASM), aimed at
+Nuzlocke players. Everything runs client-side: the ROM never leaves the browser, there
+is no server. An open-source release is planned.
+
+> **Status caveat:** sections 3–6 were checked against the code on 2026-12-24. If
+> `git log` shows later work, re-check `core/src/` before trusting them.
+
+---
+
+## 1. Goals and positioning
+
+- **Goal:** a genuinely useful tool. The project started as a way for the maintainer to
+  learn Rust; since Dec 2026 Claude writes the code (see section 9).
+- **The finished product offers every feature for every supported version** (every game,
+  language and revision). Other versions are part of the product, not an optional extra.
+- `randomize.sh` (a TypeScript port of UPR-ZX, Gen 1–4, in-browser) already covers
+  general-purpose randomizing. This project does **not** chase UPR feature parity. Its niche is
+  **Nuzlocke-specific tooling** (see section 7).
+- **Platforms:** GBA and DS games (Gen 3–5) first. GBC (Gen 1–2) comes last, but belongs in
+  the finished product. 3DS (Gen 6–7) is undecided.
+- **Current ROM scope:** Gen 3. All 45 official Ruby/Sapphire/Emerald/FireRed/LeafGreen
+  releases are detected; the remaining Gen 3 gaps are in section 7. Gen 4/5 (DS: NARC
+  archives, compression) comes after Gen 3 is complete.
+
+## 2. Hard constraints
+
+- No backend, no uploads, no telemetry. WASM + static frontend only.
+- **Never commit ROM files** (`*.gba`, `*.nds`, ... are in `.gitignore`). ROMs live in a
+  local `roms/` folder.
+- **All code comments, docs, README, commit messages: English** (open-source plan).
+- No magic numbers: use named constants (`gen3/constants.rs`).
+- One module per generation (`gen3/`), one file per feature inside it (`wild_encounters.rs`,
+  `starters.rs`, ...). Shared parsing lives outside (`ini/`, `rom_registry/`).
+- Don't build abstractions ahead of need.
+
+## 3. Repo layout
+
+```
+core/                           Rust crate (cdylib + rlib): wasm-bindgen, crc32fast, rand
+  src/lib.rs                    WASM boundary: Options, randomize_rom, rom_info, rom_hash
+  src/ini/mod.rs                split_section, parse_field, parse_hex_u32
+  src/rom_registry/gen3.rs      RomInfo; parses the embedded gen3_offsets.ini once (OnceLock),
+                                resolves CopyFrom, lookup_rom()
+  src/gen3/mod.rs               HasSpecies, set_random, read_valid_species
+  src/gen3/constants.rs         START_ADDRESS, GEN3_LEGENDARIES, RARE_CANDY, MAX_PC_ITEM_QUANTITY
+  src/gen3/wild_encounters.rs   header/info/slot parsing, randomize + write
+  src/gen3/starters.rs          randomize_starters (RSE), randomize_frlg_starters
+  src/gen3/static_encounters.rs StaticEncounter, randomize_static_encounter(s)
+  src/gen3/trainer_battles.rs   trainer table + Mossdeep Steven
+  src/gen3/item_generator.rs    give_rare_candies (new-game PC item)
+web/                            Vite + React + TypeScript frontend, imports web/src/pkg
+romentries/gen1..7_offsets.ini  offset data from UPR-FVX (license: section 8); only gen3 is used
+roms/                           local only, gitignored
+```
+
+Build: in `web/`, `npm run dev` / `npm run build` first run
+`wasm-pack build ../core --target web --out-dir ../web/src/pkg --out-name core`
+(needs `wasm-pack` and the `wasm32-unknown-unknown` target).
+
+Tests: `cargo test` in `core/`. Tests that need a real ROM are `#[ignore]`; run them with
+`cargo test -- --include-ignored` when `roms/Pokemon - Emerald Version (USA, Europe).gba` is
+present. The forcing test in `lib.rs` writes `roms/forced-411.gba` for emulator checks.
+
+Public WASM API:
+- `randomize_rom(rom: Vec<u8>, seed: u64, options: Options) -> Result<Vec<u8>, JsValue>`.
+  JS passes a `Uint8Array`, a **`BigInt`** seed and a fresh `Options` per call
+  (`randomize_rom` takes ownership). An unknown ROM throws.
+- `Options` fields: `randomize_wild_pokemon`, `randomize_starter`,
+  `randomize_static_encounters`, `randomize_trainer_battles`, `ban_legendaries`,
+  `rare_candies_in_pc`. Defaults in `Options::new()` are mirrored by `ALL_OPTIONS` in
+  `web/src/hooks/useRandomizerApp.ts`; `web/src/lib/wasm.ts` maps the camelCase fields.
+- `rom_info(&[u8]) -> String` (display name or `"Unknown ROM"`), `rom_hash(&[u8]) -> u32`.
+
+## 4. Pipeline and conventions
+
+`randomize_rom`: hash the ROM (CRC32) → `lookup_rom()` → `RomInfo` →
+`read_valid_species()` → create **one** `StdRng::seed_from_u64(seed)` → pass the same
+`&mut rng` through every enabled randomizer in this order: wild encounters, starters, static
+encounters, trainers (then Mossdeep Steven) → fixed patches (Rare Candies) → return the ROM.
+
+- Never re-seed per category or per map: that would give every map the same random pattern.
+- Same seed + same options must always produce the same ROM.
+- **Append new randomizers after the existing ones**, so existing categories keep their
+  results for a given seed.
+- Randomizers change **species only**; levels, moves, held items and IVs stay. Patches that
+  aren't random (Rare Candies) are separate options, shown under "Extras" in the UI.
+
+## 5. Hard-won Gen-3 knowledge (expensive to rediscover)
+
+- **Species values are internal Gen-3 indices, not National Dex numbers.**
+  (Emerald Route 101 shows Poochyena/Zigzagoon/Wurmple as 261/263/265 in the Dex but
+  286/288/290 in the ROM.)
+- **Valid internal IDs are 1–251 and 277–411 (386 species).** 252–276 are empty placeholders
+  between Celebi and Treecko; writing one shows a "?" Pokémon in-game. `read_valid_species`
+  derives the list from the ROM's `PokedexOrder` table (one `u16` dex number per internal ID
+  `1..=PokemonCount`, 0 for placeholders). Older notes saying "valid range 1..=386" were wrong.
+- `GEN3_LEGENDARIES` holds **dex numbers**; the ban filters on the dex entry, then keeps the
+  internal ID.
+- **Pointers:** a pointer read from ROM data → file offset = `pointer - 0x08000000`.
+  Offsets taken straight from `gen3_offsets.ini` (starters, statics, `PCPotionOffset`,
+  `MossdeepStevenTeamOffset`) are **already file offsets**; do not subtract again.
+- **Wild encounters (three linked structs):**
+  - `WildPokemonHeader`, 20 bytes: `map_group u8`, `map_num u8`, 2 padding, then four `u32`
+    pointers (land, water, rock smash, fishing). A null pointer means "none" → `Option`.
+  - `WildPokemonInfo`, 8 bytes: `encounter_rate u8`, 3 padding, `u32` pointer to the slots.
+  - `WildPokemon` slot, 4 bytes: `min_level u8`, `max_level u8`, `species u16` (little-endian).
+  - Slot counts: land 12, water 5, rock smash 5, fishing 10.
+  - The header array starts at the ini's `WildPokemon` offset and ends at `map_group == 0xFF`.
+    Emerald (U): `0x552D48`. Route 101 is `group 0, num 16`.
+- **Starters (RSE):** three consecutive `u16` at `StarterPokemon`, `+2`, `+4`.
+  Emerald (U): `0x5B1DF8`. No text patching needed (name/type/category are read dynamically).
+- **Starters (FRLG):** each Poké Ball has its own script. Relative to `StarterPokemon`, the
+  balls' species sit at `+0`, `+515`, `+461`; 5 bytes after each one the script names the
+  rival's pick, which is the next starter (`+5` → starter 2, `+520` → starter 3,
+  `+466` → starter 1). The offset is odd because it points into script bytecode. Source:
+  UPR-FVX `writeStarterBytes` / `Gen3Constants`. Prof. Oak's text ("So, you want the plant
+  POKéMON, BULBASAUR?") is hard-coded and keeps the original names (`StarterText[]` in the ini).
+  RomInfo tells the two apart via the ini's `Type=FRLG` (`is_frlg`).
+- **Static encounters:** one logical encounter has several species offsets (Rayquaza has 9;
+  it appears in multiple scripted scenes). Draw once per encounter, write the same value at
+  *all* offsets. Roaming Pokémon (`RoamingPokemon{}` in the ini) are not covered. The
+  Emerald (U) list has 25 `StaticPokemon{}` lines.
+- **Trainers:** Emerald (U) `TrainerData=0x310030`, `TrainerEntrySize=40`, `TrainerCount=0x357`.
+  Per entry: byte 0 is `poke_data_type`; `num_pokemon` at `+0x20`; team pointer (u32, subtract
+  the ROM base) at `+0x24`. Team blocks are 8 bytes if `poke_data_type & 1 == 0`, otherwise
+  16 bytes; `level` at `+2`, `species u16` at `+4` in both. Entry 0 is a dummy with
+  `num_pokemon == 0` and a null pointer (handled by `saturating_sub`). Custom moves stay
+  when the species changes.
+- **Mossdeep Steven (Emerald only):** his multi-battle team is not in the trainer table.
+  `MossdeepStevenTeamOffset` → 3 entries of 20 bytes: `species u16`, IV, level, nature,
+  6 EVs, 4 move `u16`s. Emerald (U): Metang/Skarmory/Aggron (internal 399/227/384), Lv 42–44.
+- **New-game PC items:** `PCPotionOffset` points at the PC item list: `item_id u16`,
+  `quantity u16` slots ending with `{0, 0}`. Vanilla is Potion (13) × 1. A PC slot holds
+  up to 999. Checked on Emerald (U) and Sapphire (U).
+- **ini sections:** most language/revision sections use `CopyFrom` (e.g. `Ruby (E)` →
+  `Ruby (U)`); `resolve_section_content` fills missing keys from the parent chain.
+  `[Emerald (T-Eng)]` is a fan translation without its own `CRC32` and is skipped.
+  Japanese sections have their own offset set, never derived from the U sections.
+  Ruby/Sapphire have version-exclusive statics: copy what their sections actually list.
+- Emerald (U) CRC32 is `0x1F1C08FB` (decimal 521931003).
+- Source of truth for structures: UPR-FVX `Gen3RomHandler.java` / `Gen3Constants.java` and
+  `gen3_offsets.ini`; for data cross-checks: `pret/pokeemerald`
+  (`src/data/wild_encounters.json`, `include/constants/maps.h`).
+
+## 6. Status
+
+Done:
+- ROM detection for all 45 official Gen 3 releases (12 Ruby, 12 Sapphire, 6 Emerald,
+  15 FireRed/LeafGreen: every language and revision with its own `CRC32` in the ini),
+  parsed at runtime from the embedded ini.
+- Randomizers: wild encounters, starters, static encounters, trainer teams (including
+  Mossdeep Steven); each one can be toggled; optional legendary ban.
+- Extras: 999 Rare Candies in the starting PC.
+- Frontend: upload, ROM detection, options, seed, download.
+- Tests: unit tests on synthetic byte buffers, plus `#[ignore]` tests against Emerald (U).
+
+Not verified:
+- In-game behaviour on FireRed/LeafGreen and on non-English ROMs (only Emerald (U) and
+  Sapphire (U) ROMs are available locally). FRLG starter offsets come from UPR-FVX.
+
+Known small to-dos:
+- `return_length` in `lib.rs` is a leftover debug export.
+- ROM tests hard-code the Emerald (U) path.
+
+## 7. Roadmap
+
+A feature is only done when it works on every supported version, or the gap is listed here.
+
+1. **Close the Gen 3 gaps:**
+   - FRLG: Prof. Oak's starter text still names the original starters (needs a Gen 3 text
+     encoder; `StarterText[]` in the ini says where).
+   - Emerald/FRLG: a randomized Mew or Deoxys disobeys, because the game checks for an event
+     origin (UPR-FVX applies an obedience patch, `attemptObedienceEvolutionPatches`).
+   - FRLG: Pokémon outside the Kanto Dex need the National Dex for some evolutions (UPR offers
+     a National Dex tweak, `NationalDexTweakPossible`).
+2. **Nuzlocke features**, easiest first:
+   - encounter planner / spoiler-log export (pure read-out of data we already parse)
+   - custom start money (fixed-offset patch)
+   - optional **no-duplicate-species** constraint (shared state across all randomize calls plus retry logic)
+   - save-file editor that auto-boxes fainted party members (`.sav`, sector checksums; PKHeX as reference)
+   - stretch: skip the intro and pre-fill name/gender (script bytecode patch, unresearched)
+   - legendaries only swap with other legendaries
+3. **Gen 4 and Gen 5 (DS)**, with every feature above.
+4. IPS/BPS patch export.
+5. **Gen 1 and Gen 2 (GBC)**, with every feature above.
+
+Manual verification trick: in mGBA's memory viewer, a file offset `X` appears at address
+`0x08000000 + X`; the words are shown byte-reversed (little-endian).
+
+## 8. License
+
+GPL-3.0-or-later (`LICENSE`, `license` in `core/Cargo.toml`), switched from Apache-2.0 on
+2026-12-24. Reason: UPR-FVX is GPL-3.0-or-later, and this repo embeds its
+`romentries/gen3_offsets.ini` verbatim (`include_str!`) and uses structure knowledge and
+constants from its Java code. The README credits UPR, UPR-ZX and UPR-FVX; keep that.
+
+## 9. How to work with the maintainer
+
+Claude implements tasks fully, Rust core and frontend alike, following the conventions
+above. (Until Dec 2026 the maintainer wrote the Rust core to learn the language; that mode
+is over.)
+- When a design choice depends on the actual code, check the neighbouring functions first
+  instead of designing in a vacuum (an inconsistent `rng`/`seed` signature came from skipping that).
+- Cross-check offsets and data against the ini rather than retyping from memory.
+- Put everything needed for a decision into one message instead of dribbling it out.
+- Review code the maintainer still writes honestly: point out real bugs and unnecessary
+  constructs, with the reason.
+- Commits: never add a `Co-Authored-By` line for Claude.
+
+Task sheets used so far (German, personal planning docs): `pokemon-randomizer-roadmap.md`,
+`aufgabenbogen-trainer-battles.md`, `aufgabenbogen-ini-parser.md`. This file contains
+their substance; ask the maintainer if you need the originals.

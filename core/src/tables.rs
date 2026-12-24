@@ -12,6 +12,8 @@ pub enum Width {
     U16,
     /// DPPt store species as `u32`; only the low 16 bits are used.
     U32,
+    /// Gen 5: species in the low 11 bits, forme above; writing clears the old forme.
+    U16Forme,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -38,7 +40,8 @@ pub struct Table {
 }
 
 pub fn read_species(rom: &[u8], slot: Slot) -> u16 {
-    u16::from_le_bytes([rom[slot.offset], rom[slot.offset + 1]])
+    let raw = u16::from_le_bytes([rom[slot.offset], rom[slot.offset + 1]]);
+    if slot.width == Width::U16Forme { raw & 0x7FF } else { raw }
 }
 
 fn write_species(rom: &mut [u8], slot: Slot, species: u16) {

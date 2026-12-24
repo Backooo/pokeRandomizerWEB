@@ -28,10 +28,11 @@ is no server. An open-source release is planned.
   **Nuzlocke-specific tooling** (see section 7).
 - **Platforms:** GBA and DS games (Gen 3–5) first. GBC (Gen 1–2) comes last, but belongs in
   the finished product. 3DS (Gen 6–7) is undecided.
-- **Current ROM scope:** Gen 3 (all 45 official releases) and Gen 4 (all 42 sections of
-  `gen4_offsets.ini`: Diamond, Pearl, Platinum, HeartGold, SoulSilver). Gen 4 is built from
-  UPR-FVX's layouts and tested on synthetic ROM images only; no DS ROM was available. The
-  remaining gaps are in section 7.
+- **Current ROM scope:** Gen 3 (all 45 official releases), Gen 4 (all 42 sections of
+  `gen4_offsets.ini`: Diamond, Pearl, Platinum, HeartGold, SoulSilver) and Gen 5 (all 28 of
+  `gen5_offsets.ini`: Black, White, Black 2, White 2). Gen 4 and 5 are built from UPR-FVX's
+  layouts and tested on synthetic ROM images only; no DS ROM was available. The remaining
+  gaps are in section 7.
 
 ## 2. Hard constraints
 
@@ -53,7 +54,9 @@ core/                           Rust crate (cdylib + rlib): wasm-bindgen, crc32f
   src/tables.rs                 encounter tables as species-field positions (DS generations)
   src/nds/                      DS ROMs: header CRC, FNT/FAT, NARC members, overlays, ARM9, BLZ
   src/gen4/                     Gen 4 randomizers (encounters.rs: DPPt/HGSS wild layouts)
+  src/gen5/                     Gen 5 randomizers
   src/rom_registry/gen4.rs      Gen4RomInfo from gen4_offsets.ini, lookup by game code + version
+  src/rom_registry/gen5.rs      Gen5RomInfo from gen5_offsets.ini, same lookup
   src/zip.rs                    ZipWriter (stored entries, handed out piece by piece)
   src/bps.rs                    BPS patch writer (SourceRead/TargetRead only)
   src/ini/mod.rs                split_section, parse_field, parse_hex_u32
@@ -276,6 +279,28 @@ starters or statics are on; Rare Candies) → return the ROM.
   the `Scripts` NARC (u16 each) and optionally `Forme=[...]` (u8, reset to 0). `RoamingPokemon{}`
   (ARM9 offsets) are not covered, as in Gen 3.
 
+## 5c. Gen 5 knowledge (from UPR-FVX `Gen5RomHandler`; unverified on ROMs)
+
+- `gen5_offsets.ini` writes `CopyFrom=IRBO` with a game code; `resolve_copy_from` accepts a
+  section name or a `Game` code. Offsets mix decimal and hex (`782:639, 782:0x361`):
+  `parse_number` reads hex only with `0x`.
+- **Species:** National Dex numbers 1–649. Where a forme can follow (wild slots, trainers),
+  species are the low 11 bits of a `u16`; writing a new species clears the forme.
+  Legendaries: the Gen 4 list plus 494 and 638–649.
+- **Wild** (`WildPokemon` NARC): one season of 232 bytes, or four back to back. Per season:
+  7 rate bytes (grass, double grass, shaking grass, surf, rippling water, fishing, fishing
+  spots; 0 = unused), then from 8 the slots of each type in that order (12, 12, 12, 5, 5, 5, 5),
+  4 bytes each: u16 species+forme, min level, max level. B2W2 Hidden Hollows: member per hollow,
+  this version's 78 bytes at `HiddenHollowIndex * 78`, 3 groups of 26 bytes with 4 u16 species.
+- **Starters:** `StarterOffsets1..3` list every `Scripts` member:offset naming a starter (u16);
+  the first is read, all are written. Cries: 3 × u16 after `StarterCryTablePrefix` in overlay
+  `StarterCryOvlNumber`. UPR also swaps the selection-screen sprites (not done here).
+- **Trainers:** `TrainerData` flags at 0 (1 moves, 2 items), count at 3; `TrainerPokemon`
+  entries of 8 bytes (difficulty, ability/gender, u16 level, u16 species, u16 forme) +2 item
+  +8 moves. B2W2 `DriftveilPokemon` (PWT): member 1.. has the species at 0.
+- **Statics:** `StaticPokemon{}` and `StaticPokemonFakeBall{}` species (u16) in `Scripts`;
+  `Forme=[...]` reset to 0.
+
 ## 6. Status
 
 Done:
@@ -295,6 +320,8 @@ Done:
 - Mew and Deoxys obey in Emerald/FRLG when they can come from randomization.
 - Gen 4: wild encounters (incl. HGSS headbutt/Bug Contest, DPPt honey trees/Trophy
   Garden/Great Marsh/Feebas), starters, statics, trainers; all rules; batch, BPS, start save.
+- Gen 5: wild encounters (all seasons, B2W2 Hidden Hollows), starters (+ cries), statics (incl.
+  fake-ball items), trainers (+ B2W2 PWT Driftveil teams); all rules; batch, BPS, start save.
 - Frontend: upload, ROM detection, options, seed, download.
 - Tests: unit tests on synthetic byte buffers, plus `#[ignore]` tests against Emerald (U),
   including `randomize_rom` itself (same seed → same ROM, everything off → ROM unchanged).
@@ -326,7 +353,9 @@ A feature is only done when it works on every supported version, or the gap is l
    decryption), 999 Rare Candies, save tools, starter sprites on the DPPt selection screen and
    the rivals' starters (UPR patches both), roamers. Unknown: whether event Pokémon (Mew,
    Deoxys, Darkrai, Shaymin, Arceus) disobey when randomized; UPR patches nothing there.
-4. **Gen 5 (DS)**, with every feature above.
+4. **Gen 5 gaps:** test on real ROMs first. Missing like Gen 4: spoiler log (Gen 5 text
+   encryption), Rare Candies, save tools, selection-screen sprites, roamers; B2W2 Habitat List
+   (UPR doesn't write it either).
 5. **Gen 1 and Gen 2 (GBC)**, with every feature above.
 
 Manual verification trick: in mGBA's memory viewer, a file offset `X` appears at address

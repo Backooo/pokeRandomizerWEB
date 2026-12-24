@@ -5,6 +5,7 @@ use wasm_bindgen::prelude::*;
 mod bps;
 mod gen3;
 mod gen4;
+mod gen5;
 mod ini;
 mod nds;
 mod rom_registry;
@@ -12,6 +13,7 @@ mod tables;
 mod zip;
 
 use rom_registry::gen4::Gen4RomInfo;
+use rom_registry::gen5::Gen5RomInfo;
 use rom_registry::{RomInfo, lookup_rom};
 use zip::ZipWriter;
 
@@ -101,6 +103,7 @@ impl Options {
 enum Game {
     Gen3(&'static RomInfo),
     Gen4(&'static Gen4RomInfo),
+    Gen5(&'static Gen5RomInfo),
 }
 
 impl Game {
@@ -108,8 +111,12 @@ impl Game {
     fn detect(rom: &[u8]) -> Option<Game> {
         if nds::is_nds(rom) {
             let view = nds::NdsView { bytes: rom };
-            if let Some(info) = rom_registry::gen4::lookup_rom(&view.game_code(), view.version()) {
+            let (code, version) = (view.game_code(), view.version());
+            if let Some(info) = rom_registry::gen4::lookup_rom(&code, version) {
                 return Some(Game::Gen4(info));
+            }
+            if let Some(info) = rom_registry::gen5::lookup_rom(&code, version) {
+                return Some(Game::Gen5(info));
             }
         }
         lookup_rom(hash(rom)).map(Game::Gen3)
@@ -119,6 +126,7 @@ impl Game {
         match self {
             Game::Gen3(info) => &info.name,
             Game::Gen4(info) => &info.name,
+            Game::Gen5(info) => &info.name,
         }
     }
 }
@@ -169,7 +177,9 @@ impl RomBatch {
             let title = format!("{}, seed {}\nOptions: {}", self.game.name(), seed, self.options.summary());
             let log = match self.game {
                 Game::Gen3(info) => spoiler_log(&rom, info, &title),
-                Game::Gen4(_) => format!("{}\n\nSpoiler logs are only available for Gen 3 games so far.\n", title),
+                Game::Gen4(_) | Game::Gen5(_) => {
+                    format!("{}\n\nSpoiler logs are only available for Gen 3 games so far.\n", title)
+                }
             };
             piece.extend(self.zip.add(&format!("{stem}.txt"), log.as_bytes()).map_err(JsValue::from_str)?);
         }
@@ -224,6 +234,7 @@ fn prepare(rom: &[u8], options: &Options) -> Result<(Game, SpeciesPool), JsValue
     let pool = match game {
         Game::Gen3(info) => gen3_pool(rom, info, options)?,
         Game::Gen4(info) => gen4::species_pool(rom, info, options).map_err(|e| JsValue::from_str(&e))?,
+        Game::Gen5(info) => gen5::species_pool(rom, info, options).map_err(|e| JsValue::from_str(&e))?,
     };
     Ok((game, pool))
 }
@@ -232,6 +243,7 @@ fn randomize(rom: Vec<u8>, seed: u64, options: &Options, game: Game, pool: &Spec
     match game {
         Game::Gen3(info) => Ok(randomize_gen3(rom, seed, options, info, pool)),
         Game::Gen4(info) => gen4::randomize(rom, seed, options, info, pool).map_err(|e| JsValue::from_str(&e)),
+        Game::Gen5(info) => gen5::randomize(rom, seed, options, info, pool).map_err(|e| JsValue::from_str(&e)),
     }
 }
 

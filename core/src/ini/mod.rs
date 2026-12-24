@@ -25,12 +25,14 @@ pub fn split_section(raw: &str, keep: impl Fn(&str) -> bool) -> Vec<(&str, &str)
 }
 
 /// Resolves a section's `CopyFrom` chain, filling in any keys missing from `content`
-/// with the (recursively resolved) values of the section it copies from.
+/// with the (recursively resolved) values of the section it copies from. `CopyFrom` names a
+/// section, or (in the Gen 5 ini) a section's `Game` code.
 pub fn resolve_copy_from(sections: &[(&str, &str)], content: &str) -> String {
     if let Some(parent_name) = parse_field(content, "CopyFrom") {
         let parent_content = sections
             .iter()
             .find(|(s, _)| *s == parent_name)
+            .or_else(|| sections.iter().find(|(_, c)| parse_field(c, "Game") == Some(parent_name)))
             .map(|(_, s)| s)
             .expect("CopyFrom points to a section, that does not exist");
         let resolved_parent = resolve_copy_from(sections, parent_content);
@@ -57,9 +59,29 @@ pub fn parse_file_offsets(entry: &str, key: &str) -> Vec<(u16, usize)> {
     list.split(',')
         .filter_map(|pair| {
             let (file, offset) = pair.trim().split_once(':')?;
-            Some((file.trim().parse().ok()?, parse_hex_u32(offset.trim()) as usize))
+            Some((file.trim().parse().ok()?, parse_number(offset.trim())? as usize))
         })
         .collect()
+}
+
+/// Hex with a `0x` prefix, decimal without (the DS inis mix both, e.g. `782:639, 782:0x361`).
+pub fn parse_number(value: &str) -> Option<u32> {
+    match value.strip_prefix("0x").or_else(|| value.strip_prefix("0X")) {
+        Some(hex) => u32::from_str_radix(hex, 16).ok(),
+        None => value.parse().ok(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn file_offsets_read_hex_only_with_a_prefix() {
+        let line = "StarterOffsets1=[782:639, 782:0x361]";
+        assert_eq!(parse_file_offsets(line, "StarterOffsets1"), vec![(782, 639), (782, 0x361)]);
+        assert_eq!(parse_file_offsets("X={Species=[342:0x261, 342:0x2BE]}", "Species"), vec![(342, 0x261), (342, 0x2BE)]);
+    }
 }
 
 /// Looks up `key` among a section's `Key=Value` lines and returns its value, if present.

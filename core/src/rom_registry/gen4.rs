@@ -4,6 +4,7 @@
 use std::sync::OnceLock;
 
 use super::{DsStatic, ds_files, ds_statics, friendly_name};
+use super::DS_LISTS;
 use crate::ini::{parse_field, resolve_copy_from, split_section};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -66,7 +67,7 @@ fn known_roms() -> &'static Vec<Gen4RomInfo> {
         let sections = split_section(RAW_INI, |_| true);
         sections
             .iter()
-            .filter_map(|(name, content)| parse_rom_info(name, &resolve_copy_from(&sections, content)))
+            .filter_map(|(name, content)| parse_rom_info(name, &resolve_copy_from(&sections, content, DS_LISTS)))
             .collect()
     })
 }

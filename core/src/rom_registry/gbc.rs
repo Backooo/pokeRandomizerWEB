@@ -95,7 +95,7 @@ fn known_roms() -> &'static Vec<GbcRomInfo> {
         let mut roms = Vec::new();
         for (raw, generation) in [(gen1.as_ref(), 1), (gen2.as_ref(), 2)] {
             let sections = split_section(raw, |_| true);
-            roms.extend(sections.iter().filter_map(|(name, content)| parse_rom_info(name, &resolve_copy_from(&sections, content), generation)));
+            roms.extend(sections.iter().filter_map(|(name, content)| parse_rom_info(name, &resolve_copy_from(&sections, content, &[("StaticPokemon{}", "CopyStaticPokemon"), ("StaticPokemonGameCorner{}", "CopyStaticPokemon")]), generation)));
         }
         roms
     })
@@ -135,9 +135,10 @@ mod tests {
         assert_eq!(roms.len(), 20 + 24);
         for info in roms {
             assert!(!info.starters[0].is_empty(), "{}: starters", info.name);
-            // the Japanese Gen 2 sections have (or inherit) StaticPokemonSupport=0
-            let japanese_gen2 = info.generation == 2 && info.name.contains("(Japan)");
-            assert!(japanese_gen2 || !info.statics.is_empty(), "{}: statics", info.name);
+            // the Japanese Gen 2 sections have (or inherit) StaticPokemonSupport=0; the Korean ones
+            // copy from Gold (U) without CopyStaticPokemon, so UPR knows no statics there
+            let no_statics = info.generation == 2 && (info.name.contains("(Japan)") || info.name.contains("(Korea)"));
+            assert_eq!(info.statics.is_empty(), no_statics, "{}: statics", info.name);
             if info.generation == 1 {
                 assert_eq!(info.trainers_per_class.len(), 47, "{}: 47 trainer classes", info.name);
                 assert!(info.internal_pokemon_count >= 151 && info.pokedex_order != 0, "{}", info.name);

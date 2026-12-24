@@ -27,7 +27,11 @@ pub fn split_section(raw: &str, keep: impl Fn(&str) -> bool) -> Vec<(&str, &str)
 /// Resolves a section's `CopyFrom` chain, filling in any keys missing from `content`
 /// with the (recursively resolved) values of the section it copies from. `CopyFrom` names a
 /// section, or (in the Gen 5 ini) a section's `Game` code.
-pub fn resolve_copy_from(sections: &[(&str, &str)], content: &str) -> String {
+///
+/// Lists (keys ending in `{}` or `[]`, one line per entry) come along only when the section
+/// sets the flag `lists` names for them, as in UPR-FVX's `copyFrom`: a translation without
+/// `CopyStaticPokemon=1` has its statics elsewhere, and the parent's offsets would hit other data.
+pub fn resolve_copy_from(sections: &[(&str, &str)], content: &str, lists: &[(&str, &str)]) -> String {
     if let Some(parent_name) = parse_field(content, "CopyFrom") {
         let parent_content = sections
             .iter()
@@ -35,11 +39,18 @@ pub fn resolve_copy_from(sections: &[(&str, &str)], content: &str) -> String {
             .or_else(|| sections.iter().find(|(_, c)| parse_field(c, "Game") == Some(parent_name)))
             .map(|(_, s)| s)
             .expect("CopyFrom points to a section, that does not exist");
-        let resolved_parent = resolve_copy_from(sections, parent_content);
+        let resolved_parent = resolve_copy_from(sections, parent_content, lists);
+        let flag_set = |flag: &str| parse_field(content, flag) == Some("1");
+        let copies = |key: &str| match lists.iter().find(|(list, _)| *list == key) {
+            _ if key == "StaticPokemonGameCorner{}" && flag_set("IgnoreGameCornerStatics") => false,
+            Some((_, flag)) => flag_set(flag),
+            None => !key.ends_with("{}") && !key.ends_with("[]"),
+        };
         let mut result = content.to_string();
         for line in resolved_parent.lines() {
             if let Some((key, _)) = line.split_once('=')
                 && parse_field(content, key).is_none()
+                && copies(key)
             {
                 result.push('\n');
                 result.push_str(line);
@@ -99,5 +110,16 @@ mod tests {
         let line = "StarterOffsets1=[782:639, 782:0x361]";
         assert_eq!(parse_file_offsets(line, "StarterOffsets1"), vec![(782, 639), (782, 0x361)]);
         assert_eq!(parse_file_offsets("X={Species=[342:0x261, 342:0x2BE]}", "Species"), vec![(342, 0x261), (342, 0x2BE)]);
+    }
+
+    #[test]
+    fn lists_are_copied_only_with_their_flag() {
+        let parent = "A=1\nStaticPokemon{}={Species=[0x10]}\nRoamingPokemon{}={Species=[0x20]}\nTMText[]=[1]";
+        let sections = [("P", parent)];
+        let lists = [("StaticPokemon{}", "CopyStaticPokemon"), ("RoamingPokemon{}", "CopyRoamingPokemon")];
+        let plain = resolve_copy_from(&sections, "CopyFrom=P", &lists);
+        assert!(plain.contains("A=1") && !plain.contains("{}") && !plain.contains("[]"), "{plain}");
+        let statics = resolve_copy_from(&sections, "CopyStaticPokemon=1\nCopyFrom=P", &lists);
+        assert!(statics.contains("StaticPokemon{}") && !statics.contains("RoamingPokemon{}"), "{statics}");
     }
 }

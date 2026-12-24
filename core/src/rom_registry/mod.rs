@@ -9,6 +9,14 @@ use crate::ini::parse_file_offsets;
 
 /// A DS scripted encounter: the species sits as a `u16` at every `(Scripts member, offset)`, and
 /// each forme byte is reset when the species changes.
+/// The DS inis' lists and the flag that lets a section copy them (`resolve_copy_from`).
+pub const DS_LISTS: &[(&str, &str)] = &[
+    ("StaticPokemon{}", "CopyStaticPokemon"),
+    ("StaticPokemonGameCorner{}", "CopyStaticPokemon"),
+    ("StaticPokemonFakeBall{}", "CopyStaticPokemon"),
+    ("RoamingPokemon{}", "CopyRoamingPokemon"),
+];
+
 pub struct DsStatic {
     pub species: Vec<(u16, usize)>,
     pub forme: Vec<(u16, usize)>,

@@ -201,7 +201,9 @@ fn known_roms() -> &'static Vec<RomInfo> {
             // told apart from the ROM they copy from, so they're not identifiable by hash
             .filter(|(_, content)| parse_field(content, "CRC32").is_some())
             .map(|(name, content)| {
-                let resolved = resolve_copy_from(&sections, content);
+                // Gen 3 copies the roamers together with the statics
+                let lists = [("StaticPokemon{}", "CopyStaticPokemon"), ("RoamingPokemon{}", "CopyStaticPokemon"), ("StarterText[]", "CopyStarterText")];
+                let resolved = resolve_copy_from(&sections, content, &lists);
                 parse_rom_info(name, &resolved)
             })
             .collect()
@@ -283,6 +285,18 @@ mod tests {
                 "{}: static_encounters is empty",
                 info.name
             );
+        }
+    }
+
+    #[test]
+    fn roamers_are_reached_only_with_offsets_of_their_own_version() {
+        for info in known_roms() {
+            let patched = !matches!(info.roamer_patch, RoamerPatch::Unavailable);
+            // FRLG outside the USA inherits the tweak key but no RoamingPokemon{} (no CopyStaticPokemon)
+            assert_eq!(patched && !info.roamers.is_empty(), !info.roamers.is_empty(), "{}", info.name);
+            if matches!(info.roamer_patch, RoamerPatch::Frlg(_)) && !info.roamers.is_empty() {
+                assert!(info.name.contains("(USA"), "{}: the IPS patches are for the US ROMs", info.name);
+            }
         }
     }
 

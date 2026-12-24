@@ -2,6 +2,8 @@
 //! (`Gen1RomHandler`, `Gen2RomHandler`). Species stay in place, so variable-length data
 //! (trainers) never moves.
 
+mod starter_text;
+
 use std::collections::HashSet;
 
 use rand::{SeedableRng, rngs::StdRng};
@@ -235,13 +237,19 @@ fn give_rare_candies(rom: &mut [u8], item: usize) -> Result<(), String> {
     Ok(())
 }
 
+/// A species' name from the ROM's name table, without its terminator. Gen 1 indexes the table by
+/// internal ID, Gen 2 by Pokédex number; both are the species byte.
+fn pokemon_name(rom: &[u8], info: &GbcRomInfo, species: u8) -> Result<Vec<u8>, String> {
+    let entry = info.pokemon_names + (species as usize).saturating_sub(1) * info.pokemon_name_length;
+    let name = rom.get(entry..entry + info.pokemon_name_length).ok_or("A Pokémon name lies outside the ROM.")?;
+    Ok(name.iter().copied().take_while(|&c| c != TEXT_END).collect())
+}
+
 /// The Gen 2 prize menus spell each prize as text, padded with spaces up to the price
 /// ("ABRA        100@" in pokecrystal); the new species' name comes from the ROM's name table.
 fn write_prize_name(rom: &mut [u8], info: &GbcRomInfo, species: u8, at: usize) -> Result<(), String> {
     let field = at..at + info.game_corner_name_length;
-    let entry = info.pokemon_names + (species as usize).saturating_sub(1) * info.pokemon_name_length;
-    let name = rom.get(entry..entry + info.pokemon_name_length).ok_or("A Pokémon name lies outside the ROM.")?;
-    let name: Vec<u8> = name.iter().copied().take_while(|&c| c != TEXT_END).collect();
+    let name = pokemon_name(rom, info, species)?;
     if rom.get(field.clone()).is_none_or(|text| text.contains(&TEXT_END)) || name.len() > field.len() {
         return Err("A Game Corner prize name isn't where the ini says.".into());
     }
@@ -260,8 +268,10 @@ pub fn randomize(mut rom: Vec<u8>, seed: u64, options: &Options, info: &GbcRomIn
     if options.randomize_starter {
         // Yellow's only real starter is Pikachu; the rival's Eevee is trainer data
         let starters = if info.is_yellow { &info.starters[..1] } else { &info.starters[..] };
+        let mut chosen = Vec::new();
         for offsets in starters.iter().filter(|o| !o.is_empty()) {
             let species = pick_byte(&rom, offsets[0], &mut rng)?;
+            chosen.push(species);
             for &offset in offsets {
                 rom[offset] = species;
             }
@@ -270,6 +280,14 @@ pub fn randomize(mut rom: Vec<u8>, seed: u64, options: &Options, info: &GbcRomIn
                 if gen1_dex(&rom, info, species as u16) != PIKACHU {
                     rom[check..check + 2].fill(0x00);
                 }
+            }
+        }
+        // Yellow's lab never names its starters (UPR leaves it alone as well)
+        if !info.is_yellow {
+            starter_text::write_starter_texts(&mut rom, info, &chosen);
+            if let Some(dex) = info.starter_dex {
+                let numbers: Vec<u8> = chosen.iter().map(|&s| gen1_dex(&rom, info, s as u16)).collect();
+                starter_text::patch_starter_dex(&mut rom, dex, &numbers);
             }
         }
     }

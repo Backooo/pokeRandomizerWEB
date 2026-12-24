@@ -45,6 +45,19 @@ pub struct GbcRomInfo {
     pub pokemon_names: usize,
     pub pokemon_name_length: usize,
     pub game_corner_name_length: usize,
+    /// `CanChangeStarterText`: where each starter's lab question starts (Gen 1) or names it (Gen 2).
+    pub starter_texts: Vec<usize>,
+    /// Gen 1 `PatchPokedex`: UPR-FVX's starter Pokédex routines (`StarterPokedexOnOffset`,
+    /// `StarterPokedexOffOffset`, `StarterPokedexBranchOffset`) and the owned flags' RAM address.
+    pub starter_dex: Option<StarterDex>,
+}
+
+#[derive(Clone, Copy)]
+pub struct StarterDex {
+    pub on: usize,
+    pub off: usize,
+    pub free_space: usize,
+    pub owned_flags: u16,
 }
 
 fn list(value: &str) -> Vec<usize> {
@@ -94,6 +107,19 @@ fn parse_rom_info(section: &str, content: &str, generation: u8) -> Option<GbcRom
         pokemon_names: hex("PokemonNamesOffset").unwrap_or(0),
         pokemon_name_length: hex("PokemonNamesLength").unwrap_or(0),
         game_corner_name_length: hex("GameCornerPokemonNameLength").unwrap_or(0),
+        starter_texts: match hex("CanChangeStarterText") {
+            Some(1) => parse_field(content, "StarterTextOffsets").map(list).unwrap_or_default(),
+            _ => Vec::new(),
+        },
+        starter_dex: match hex("PatchPokedex") {
+            Some(1) => Some(StarterDex {
+                on: hex("StarterPokedexOnOffset")?,
+                off: hex("StarterPokedexOffOffset")?,
+                free_space: hex("StarterPokedexBranchOffset")?,
+                owned_flags: hex("PokedexRamOffset")? as u16,
+            }),
+            _ => None,
+        },
     })
 }
 
@@ -150,6 +176,13 @@ mod tests {
             // copy from Gold (U) without CopyStaticPokemon, so UPR knows no statics there
             let no_statics = info.generation == 2 && (info.name.contains("(Japan)") || info.name.contains("(Korea)"));
             assert_eq!(info.statics.is_empty(), no_statics, "{}: statics", info.name);
+            // every Western Gen 1 section inherits the patch from Red (U), Yellow included; randomize
+            // skips it for Yellow, as UPR does
+            let western = info.generation == 1 && !info.name.contains("(Japan)");
+            assert_eq!(info.starter_dex.is_some(), western, "{}: starter Pokédex patch", info.name);
+            if info.generation == 1 && info.starter_texts.len() == 3 {
+                assert!(info.name.contains("(USA") || info.is_yellow, "{}: only English Red/Blue text is listed", info.name);
+            }
             // sections with their own statics list no prizes (UPR copies none without CopyStaticPokemon)
             if !info.game_corner.is_empty() || (info.generation == 2 && info.name.contains("(USA")) {
                 assert_eq!(info.game_corner.len(), 6, "{}: Game Corner prizes", info.name);

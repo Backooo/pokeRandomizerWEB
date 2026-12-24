@@ -50,6 +50,8 @@ export const ALL_OPTIONS: RandomizeOptions = {
   trainers: true,
   banLegendaries: false,
   similarStrength: false,
+  uniqueWild: false,
+  legendarySwaps: false,
   rareCandies: false,
   spoilerLog: false,
 };

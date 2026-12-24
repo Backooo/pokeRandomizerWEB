@@ -13,44 +13,68 @@ pub struct SpeciesPool {
     species: Vec<u16>,
     /// Base stat total per internal ID; `Some` when a replacement must be of similar strength.
     base_stat_totals: Option<Vec<u16>>,
+    /// Internal IDs of the legendaries; `Some` when legendaries only swap with legendaries.
+    legendaries: Option<Vec<u16>>,
 }
 
 impl SpeciesPool {
-    pub fn new(species: Vec<u16>, base_stat_totals: Option<Vec<u16>>) -> Self {
-        SpeciesPool { species, base_stat_totals }
+    pub fn new(species: Vec<u16>, base_stat_totals: Option<Vec<u16>>, legendaries: Option<Vec<u16>>) -> Self {
+        SpeciesPool { species, base_stat_totals, legendaries }
     }
 
     #[cfg(test)]
     pub fn uniform(species: Vec<u16>) -> Self {
-        Self::new(species, None)
+        Self::new(species, None, None)
+    }
+
+    pub fn species(&self) -> &[u16] {
+        &self.species
     }
 
     /// Picks the replacement for `original`.
     pub fn pick(&self, original: u16, rng: &mut StdRng) -> u16 {
+        match self.legendaries {
+            None => self.pick_among(&self.species, original, rng),
+            Some(_) => self.pick_where(original, rng, |_| true),
+        }
+    }
+
+    /// Like `pick`, but only from species `allowed` accepts (e.g. ones not used yet), unless
+    /// none of the right kind is left; then it falls back to any species of the right kind.
+    pub fn pick_where(&self, original: u16, rng: &mut StdRng, allowed: impl Fn(u16) -> bool) -> u16 {
+        let same_kind = |s: u16| self.legendaries.as_ref().is_none_or(|l| l.contains(&s) == l.contains(&original));
+        let keep = |filter: &dyn Fn(u16) -> bool| -> Vec<u16> { self.species.iter().copied().filter(|&s| filter(s)).collect() };
+        let mut candidates = keep(&|s| same_kind(s) && allowed(s));
+        if candidates.is_empty() {
+            candidates = keep(&same_kind);
+        }
+        if candidates.is_empty() {
+            candidates = self.species.clone(); // no legendary left to swap in, e.g. all banned
+        }
+        self.pick_among(&candidates, original, rng)
+    }
+
+    fn pick_among(&self, candidates: &[u16], original: u16, rng: &mut StdRng) -> u16 {
+        // with no strength to match, this is the exact draw the randomizers always made, so seeds stay stable
         let Some(totals) = &self.base_stat_totals else {
-            return self.any(rng);
+            return candidates[rng.gen_range(0..candidates.len())];
         };
         let total = |species: u16| totals.get(species as usize).copied().unwrap_or(0) as i32;
         let target = total(original);
         if target == 0 {
-            return self.any(rng); // no strength to match, e.g. an empty placeholder slot
+            return candidates[rng.gen_range(0..candidates.len())]; // e.g. an empty placeholder slot
         }
 
-        let wanted = MIN_SIMILAR_CANDIDATES.min(self.species.len());
+        let wanted = MIN_SIMILAR_CANDIDATES.min(candidates.len());
         let mut window = target / 10;
         loop {
-            let candidates: Vec<u16> =
-                self.species.iter().copied().filter(|&s| (total(s) - target).abs() <= window).collect();
-            if candidates.len() >= wanted {
-                return candidates[rng.gen_range(0..candidates.len())];
+            let similar: Vec<u16> =
+                candidates.iter().copied().filter(|&s| (total(s) - target).abs() <= window).collect();
+            if similar.len() >= wanted {
+                return similar[rng.gen_range(0..similar.len())];
             }
             window += (target / 20).max(1);
         }
-    }
-
-    // the exact draw every randomizer used before similar strength existed, so seeds stay stable
-    fn any(&self, rng: &mut StdRng) -> u16 {
-        self.species[rng.gen_range(0..self.species.len())]
     }
 }
 
@@ -91,7 +115,34 @@ mod tests {
 
     // internal IDs 1..=6 with base stat totals 100, 105, 110, 300, 305, 600
     fn strength_pool() -> SpeciesPool {
-        SpeciesPool::new((1..=6).collect(), Some(vec![0, 100, 105, 110, 300, 305, 600]))
+        SpeciesPool::new((1..=6).collect(), Some(vec![0, 100, 105, 110, 300, 305, 600]), None)
+    }
+
+    #[test]
+    fn legendaries_only_swap_with_legendaries() {
+        let pool = SpeciesPool::new((1..=10).collect(), None, Some(vec![9, 10]));
+        for seed in 0..100 {
+            let mut rng = StdRng::seed_from_u64(seed);
+            assert!([9, 10].contains(&pool.pick(10, &mut rng)), "a legendary must get a legendary");
+            assert!(pool.pick(1, &mut rng) <= 8, "a regular Pokémon must not get a legendary");
+        }
+    }
+
+    #[test]
+    fn legendary_slots_fall_back_to_regular_species_when_none_are_in_the_pool() {
+        // legendaries banned: 9 and 10 are not in the pool, but still known as legendaries
+        let pool = SpeciesPool::new((1..=8).collect(), None, Some(vec![9, 10]));
+        assert!(pool.pick(10, &mut StdRng::seed_from_u64(1)) <= 8);
+    }
+
+    #[test]
+    fn pick_where_prefers_allowed_species_and_falls_back_when_none_are_left() {
+        let pool = SpeciesPool::uniform((1..=6).collect());
+        for seed in 0..50 {
+            let mut rng = StdRng::seed_from_u64(seed);
+            assert!(pool.pick_where(1, &mut rng, |s| s > 4) > 4);
+            assert!((1..=6).contains(&pool.pick_where(1, &mut rng, |_| false)), "nothing allowed: any species");
+        }
     }
 
     #[test]

@@ -13,13 +13,13 @@ use zip::ZipWriter;
 use crate::gen3::{
     item_generator::give_rare_candies,
     obedience::patch_mew_deoxys_obedience,
-    read_valid_species,
+    read_legendary_ids, read_valid_species,
     species_pool::{SpeciesPool, find_base_stats_table, read_base_stat_totals},
     spoiler_log::spoiler_log,
     starters::{randomize_frlg_starters, randomize_starters},
     static_encounters::randomize_static_encounters,
     trainer_battles::{randomize_all_trainer_battles, randomize_mossdeep_steven},
-    wild_encounters::randomize_all_encounters,
+    wild_encounters::{randomize_all_encounters, randomize_all_encounters_unique},
 };
 
 #[cfg(test)]
@@ -41,6 +41,9 @@ pub struct Options {
     pub randomize_trainer_battles: bool,
     pub ban_legendaries: bool,
     pub similar_strength: bool,
+    /// No species in two wild encounter tables while the pool lasts.
+    pub unique_wild_pokemon: bool,
+    pub legendaries_stay_legendary: bool,
     pub rare_candies_in_pc: bool,
     /// Only `RomBatch` can add the log, as a `.txt` next to each ROM.
     pub spoiler_log: bool,
@@ -57,6 +60,8 @@ impl Options {
             randomize_trainer_battles: true,
             ban_legendaries: false,
             similar_strength: false,
+            unique_wild_pokemon: false,
+            legendaries_stay_legendary: false,
             rare_candies_in_pc: false,
             spoiler_log: false,
         }
@@ -73,6 +78,8 @@ impl Options {
             (self.randomize_trainer_battles, "trainer teams"),
             (self.ban_legendaries, "no legendaries"),
             (self.similar_strength, "similar strength"),
+            (self.unique_wild_pokemon, "unique wild Pokémon"),
+            (self.legendaries_stay_legendary, "legendaries stay legendary"),
             (self.rare_candies_in_pc, "999 Rare Candies"),
         ];
         let names: Vec<&str> = chosen.iter().filter(|(on, _)| *on).map(|(_, name)| *name).collect();
@@ -157,13 +164,17 @@ fn prepare(rom: &[u8], options: &Options) -> Result<(&'static RomInfo, SpeciesPo
     } else {
         None
     };
-    Ok((rom_info, SpeciesPool::new(species, base_stat_totals)))
+    let legendaries = options
+        .legendaries_stay_legendary
+        .then(|| read_legendary_ids(rom, rom_info.pokedex_order_offset as usize, pokemon_count));
+    Ok((rom_info, SpeciesPool::new(species, base_stat_totals, legendaries)))
 }
 
 fn randomize(mut rom: Vec<u8>, seed: u64, options: &Options, rom_info: &RomInfo, pool: &SpeciesPool) -> Vec<u8> {
     let mut rng = StdRng::seed_from_u64(seed);
     if options.randomize_wild_pokemon {
-        randomize_all_encounters(&mut rom, rom_info.wild_pokemon_table_offset as usize, pool, &mut rng);
+        let randomize = if options.unique_wild_pokemon { randomize_all_encounters_unique } else { randomize_all_encounters };
+        randomize(&mut rom, rom_info.wild_pokemon_table_offset as usize, pool, &mut rng);
     }
     if options.randomize_starter {
         let randomize = if rom_info.is_frlg { randomize_frlg_starters } else { randomize_starters };
@@ -203,6 +214,20 @@ mod tests {
 
     const FORCED: u16 = 411; // last valid internal ID (Chimecho) — edge of the scrambled Gen3 range
 
+    /// Shared seeds must keep giving the same ROM. If a change alters these hashes on purpose
+    /// (a new patch, a fixed offset), update them in the same commit and say so.
+    #[test]
+    #[ignore = "requires a local Emerald (U) ROM file that is not checked into the repo"]
+    fn known_seeds_keep_their_output() {
+        let rom = read_test_rom(EMERALD_U);
+        for (seed, expected) in [(1u64, 0xA122EEF2u32), (42, 0x96DF33AB), (1234567, 0x7C7DE964)] {
+            let mut options = Options::new();
+            options.rare_candies_in_pc = true;
+            let output = hash(&randomize_rom(rom.clone(), seed, options).unwrap());
+            assert_eq!(output, expected, "seed {} now gives {:08X}", seed, output);
+        }
+    }
+
     #[test]
     #[ignore = "requires a local Emerald (U) ROM file that is not checked into the repo"]
     fn randomize_rom_is_deterministic_and_leaves_the_rom_alone_with_everything_off() {
@@ -220,6 +245,8 @@ mod tests {
             randomize_trainer_battles: false,
             ban_legendaries: false,
             similar_strength: false,
+            unique_wild_pokemon: false,
+            legendaries_stay_legendary: false,
             rare_candies_in_pc: false,
             spoiler_log: false,
         };

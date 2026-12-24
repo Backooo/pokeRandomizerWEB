@@ -31,7 +31,13 @@ function App() {
   const isDone = state.phase === "done";
   const isBusy = state.phase === "reading" || state.phase === "randomizing";
   // rules like banLegendaries don't randomize anything on their own
-  const { banLegendaries: _ban, similarStrength: _strength, ...categories } = state.options;
+  const {
+    banLegendaries: _ban,
+    similarStrength: _strength,
+    uniqueWild: _unique,
+    legendarySwaps: _legendary,
+    ...categories
+  } = state.options;
   const nothingSelected = !Object.values(categories).some(Boolean);
 
   return (

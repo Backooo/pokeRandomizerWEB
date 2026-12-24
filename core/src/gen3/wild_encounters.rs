@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use rand::rngs::StdRng;
 use crate::gen3::HasSpecies;
 use crate::gen3::constants::START_ADDRESS;
@@ -120,6 +122,40 @@ pub fn randomize_all_encounters(rom: &mut Vec<u8>, table_offset: usize, pool: &S
     }
 }
 
+/// Like `randomize_all_encounters`, but no species shows up in two tables as long as the pool
+/// has unused ones left; after that a fresh round starts. Tables go by type, grass first, since
+/// that is where a Nuzlocke's first encounter usually is. Inside a table, each original species
+/// keeps one replacement, so the vanilla slot rates carry over.
+pub fn randomize_all_encounters_unique(rom: &mut Vec<u8>, table_offset: usize, pool: &SpeciesPool, rng: &mut StdRng) {
+    let headers = read_all_headers(rom, table_offset);
+    let mut used: HashSet<u16> = HashSet::new();
+    for kind in 0..4 {
+        for header in &headers {
+            let (info_offset, count) = header.encounter_types()[kind];
+            let Some((slots_offset, mut slots)) = read_encounter(rom, info_offset, count) else {
+                continue;
+            };
+            let mut replacements: Vec<(u16, u16)> = Vec::new();
+            for slot in &mut slots {
+                let replacement = match replacements.iter().find(|(original, _)| *original == slot.species) {
+                    Some(&(_, replacement)) => replacement,
+                    None => {
+                        if used.len() >= pool.species().len() {
+                            used.clear();
+                        }
+                        let replacement = pool.pick_where(slot.species, rng, |s| !used.contains(&s));
+                        used.insert(replacement);
+                        replacements.push((slot.species, replacement));
+                        replacement
+                    }
+                };
+                slot.species = replacement;
+            }
+            write_species(rom, slots_offset, &slots);
+        }
+    }
+}
+
 pub fn write_species(rom: &mut Vec<u8>, offset: usize, slots: &[WildPokemon]) {
     for (i, slot) in slots.iter().enumerate() {
         write_u16(rom, offset + i * 4 + 2, slot.species);
@@ -230,6 +266,28 @@ mod tests {
 
         println!("{} von {} Land-Tabellen unterscheiden sich vom Original", changed_count, total_checked);
         assert!(changed_count > total_checked / 2, "Zu wenige Maps veraendert — Randomisierung greift vermutlich nicht ueberall");
+    }
+
+    #[test]
+    #[ignore = "requires a local Emerald (U) ROM file that is not checked into the repo"]
+    fn unique_encounters_give_every_grass_table_its_own_species_while_the_pool_lasts() {
+        let mut rom = crate::read_test_rom(crate::EMERALD_U);
+        let pool = SpeciesPool::uniform(crate::gen3::read_valid_species(&rom, 0x31DC82, 411, false));
+        randomize_all_encounters_unique(&mut rom, 0x552D48, &pool, &mut StdRng::seed_from_u64(3));
+
+        let mut seen: HashSet<u16> = HashSet::new();
+        let mut tables = 0;
+        for header in read_all_headers(&rom, 0x552D48) {
+            let Some((_, slots)) = read_encounter(&rom, header.land_mons_offset, 12) else { continue };
+            let species: HashSet<u16> = slots.iter().map(|s| s.species).collect();
+            if seen.len() + species.len() > pool.species().len() {
+                break; // the pool ran out, a second round may repeat species
+            }
+            assert!(seen.is_disjoint(&species), "grass table {} repeats a species from an earlier one", tables);
+            seen.extend(species);
+            tables += 1;
+        }
+        assert!(tables > 50, "only {} grass tables checked", tables);
     }
 
     // The tests below use synthetic byte buffers instead of a real ROM file, so they

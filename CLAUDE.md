@@ -92,7 +92,8 @@ Public WASM API:
   The frontend uses the batch whenever more than one ROM or a start save is chosen.
 - `Options` fields: `randomize_wild_pokemon`, `randomize_starter`,
   `randomize_static_encounters`, `randomize_trainer_battles`, `ban_legendaries`,
-  `similar_strength`, `rare_candies_in_pc`, `spoiler_log` (only `RomBatch` adds the log, as
+  `similar_strength`, `unique_wild_pokemon`, `legendaries_stay_legendary`,
+  `rare_candies_in_pc`, `spoiler_log` (only `RomBatch` adds the log, as
   `<rom name>.txt` right after its ROM). Defaults in `Options::new()` are mirrored by
   `ALL_OPTIONS` in `web/src/hooks/useRandomizerApp.ts`; `web/src/lib/wasm.ts` maps the
   camelCase fields.
@@ -111,11 +112,15 @@ starters or statics are on; Rare Candies) → return the ROM.
 - Same seed + same options must always produce the same ROM.
 - **Append new randomizers after the existing ones**, so existing categories keep their
   results for a given seed.
-- Every randomizer picks through `SpeciesPool::pick(original, rng)`. Without similar strength
-  it makes exactly the draw the code always made (`species[rng.gen_range(0..len)]`, tested),
-  so old seeds still give the same Pokémon.
-- Before and after a pure refactor, compare `hash(randomize_rom(Emerald, seed, …))` for a few
-  seeds; it must not change.
+- Every randomizer picks through `SpeciesPool::pick(original, rng)` (or `pick_where` with an
+  extra filter, used by unique wild Pokémon). Filters stack: legendary kind, then the extra
+  filter, then similar strength; when a filter leaves nothing, it is dropped. With none of
+  these options on, the draw is exactly the old `species[rng.gen_range(0..len)]` (tested).
+- `known_seeds_keep_their_output` pins the Emerald (U) output hash for three seeds. A pure
+  refactor must keep it; an intended change updates it in the same commit.
+- Unique wild Pokémon goes table by table, grass of every map first, then surfing, Rock Smash
+  and fishing; inside one table each original species keeps one replacement, so the vanilla
+  slot rates carry over. When the pool is used up, a new round starts.
 - Randomizers change **species only**; levels, moves, held items and IVs stay. Patches that
   aren't random (Rare Candies) are separate options, shown under "Extras" in the UI.
 
@@ -212,7 +217,8 @@ Done:
   15 FireRed/LeafGreen: every language and revision with its own `CRC32` in the ini),
   parsed at runtime from the embedded ini.
 - Randomizers: wild encounters, starters, static encounters, trainer teams (including
-  Mossdeep Steven); each one can be toggled; optional legendary ban and similar strength.
+  Mossdeep Steven); each one can be toggled. Rules: no legendaries, similar strength, unique
+  wild Pokémon, legendaries only swap with legendaries.
 - Extras: 999 Rare Candies in the starting PC; a spoiler log per ROM.
 - Download: as many ROMs as the user picks (up to 50 for GBA) with consecutive seeds as one
   ZIP, optionally with a copy of a start save per ROM (made before the starter choice, so
@@ -240,12 +246,10 @@ A feature is only done when it works on every supported version, or the gap is l
      a National Dex tweak, `NationalDexTweakPossible`).
 2. **Nuzlocke features**, easiest first:
    - custom start money (fixed-offset patch)
-   - optional **no-duplicate-species** constraint (shared state across all randomize calls plus retry logic)
    - save-file editor that auto-boxes fainted party members (`.sav`, sector checksums; PKHeX as reference)
    - stretch: skip the intro and pre-fill name/gender. The start save already covers every run
      after the first; a real patch changes control flow (Birch's speech is C code, the starter
      choice a Route 101 script), so it needs research and in-emulator testing per version.
-   - legendaries only swap with other legendaries
 3. **Gen 4 and Gen 5 (DS)**, with every feature above.
 4. IPS/BPS patch export.
 5. **Gen 1 and Gen 2 (GBC)**, with every feature above.

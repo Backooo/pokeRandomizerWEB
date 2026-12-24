@@ -29,6 +29,8 @@ export interface RandomizeOptions {
   trainers: boolean;
   banLegendaries: boolean;
   similarStrength: boolean;
+  uniqueWild: boolean;
+  legendarySwaps: boolean;
   rareCandies: boolean;
   spoilerLog: boolean;
 }
@@ -42,6 +44,8 @@ function toWasmOptions(options: RandomizeOptions): Options {
   wasmOptions.randomize_trainer_battles = options.trainers;
   wasmOptions.ban_legendaries = options.banLegendaries;
   wasmOptions.similar_strength = options.similarStrength;
+  wasmOptions.unique_wild_pokemon = options.uniqueWild;
+  wasmOptions.legendaries_stay_legendary = options.legendarySwaps;
   wasmOptions.rare_candies_in_pc = options.rareCandies;
   wasmOptions.spoiler_log = options.spoilerLog;
   return wasmOptions;

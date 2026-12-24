@@ -35,6 +35,13 @@ pub fn set_random<T: HasSpecies>(slots: &mut [T], pool: &SpeciesPool, rng: &mut 
     }
 }
 
+/// Internal IDs of the 21 legendaries and mythicals, via the ROM's Pokédex order table.
+pub fn read_legendary_ids(rom: &[u8], pokedex_order_offset: usize, pokemon_count: usize) -> Vec<u16> {
+    (1..=pokemon_count as u16)
+        .filter(|&id| GEN3_LEGENDARIES.contains(&read_u16(rom, pokedex_order_offset + (id as usize - 1) * 2)))
+        .collect()
+}
+
 pub fn read_valid_species(rom: &[u8], pokedex_order_offset: usize, pokemon_count: usize, ban_legendaries: bool) -> Vec<u16> {
     let mut result = Vec::new();
         for i in 1..=pokemon_count{
@@ -136,6 +143,16 @@ mod tests {
 
         assert_eq!(read_valid_species(&buf, 0, 3, false), vec![1, 2, 3], "without the ban, legendaries stay in");
         assert_eq!(read_valid_species(&buf, 0, 3, true), vec![1], "with the ban, only the non-legendary remains");
+    }
+
+    #[test]
+    fn read_legendary_ids_maps_dex_numbers_to_internal_ids() {
+        // internal IDs 1..=3, dex entries: Bulbasaur (1), Mewtwo (150), Rayquaza (384)
+        let mut buf = vec![0u8; 6];
+        buf[0..2].copy_from_slice(&1u16.to_le_bytes());
+        buf[2..4].copy_from_slice(&150u16.to_le_bytes());
+        buf[4..6].copy_from_slice(&384u16.to_le_bytes());
+        assert_eq!(read_legendary_ids(&buf, 0, 3), vec![2, 3]);
     }
 
     #[test]

@@ -31,7 +31,7 @@ const RULES: Choice[] = [
 
 // changes to the game itself, nothing random
 const EXTRAS: Choice[] = [
-  { key: "rareCandies", title: "999 Rare Candies", description: "Gen III: your starting PC holds them instead of a Potion" },
+  { key: "rareCandies", title: "Rare Candies", description: "Gen I (99) & III (999): in your starting PC instead of a Potion" },
   { key: "spoilerLog", title: "Spoiler log", description: "Gen III for now: a .txt per ROM with every route & team" },
   { key: "bpsPatches", title: "BPS patches", description: "A small .bps per seed instead of the ROM, to share runs" },
 ];

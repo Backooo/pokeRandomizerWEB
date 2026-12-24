@@ -36,6 +36,8 @@ pub struct GbcRomInfo {
     pub trainer_table: usize,
     pub trainers_per_class: Vec<usize>,
     pub fleeing_data: Option<usize>,
+    /// Gen 1: the item byte of `ld a, POTION` in the code that fills the new-game PC.
+    pub pc_potion: Option<usize>,
     /// Species byte offsets of each static encounter (not the Game Corner, ghost Marowak or Odd Egg).
     pub statics: Vec<Vec<usize>>,
 }
@@ -79,6 +81,7 @@ fn parse_rom_info(section: &str, content: &str, generation: u8) -> Option<GbcRom
         trainer_table: hex("TrainerDataTableOffset")?,
         trainers_per_class: parse_field(content, "TrainerDataClassCounts").map(list).unwrap_or_default(),
         fleeing_data: hex("FleeingDataOffset"),
+        pc_potion: hex("PCPotionOffset").filter(|&o| o != 0),
         statics,
     })
 }

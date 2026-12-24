@@ -102,7 +102,7 @@ impl Options {
             (self.similar_strength, "similar strength"),
             (self.unique_wild_pokemon, "unique wild Pokémon"),
             (self.legendaries_stay_legendary, "legendaries stay legendary"),
-            (self.rare_candies_in_pc, "999 Rare Candies"),
+            (self.rare_candies_in_pc, "Rare Candies in the PC"),
         ];
         let names: Vec<&str> = chosen.iter().filter(|(on, _)| *on).map(|(_, name)| *name).collect();
         if names.is_empty() { "nothing randomized".to_string() } else { names.join(", ") }

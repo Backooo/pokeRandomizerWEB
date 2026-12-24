@@ -16,6 +16,10 @@ const BANK_SIZE: usize = 0x4000;
 pub const MAX_ROM_SIZE: usize = 0x20_0000;
 const MAROWAK: u8 = 105;
 const PIKACHU: u8 = 25;
+const RARE_CANDY: u8 = 0x28; // Gen 1 item ID
+const MAX_ITEM_STACK: u8 = 99;
+const LD_A: u8 = 0x3E; // ld a, n
+const LD_ADDRESS_A: u8 = 0xEA; // ld [nn], a
 /// Pokémon Tower's maps in Gen 1, where a wild Marowak would be the ghost.
 const POKEMON_TOWER_MAPS: std::ops::RangeInclusive<usize> = 0x90..=0x94;
 
@@ -217,6 +221,18 @@ fn trainer_species(rom: &[u8], info: &GbcRomInfo) -> Result<Vec<usize>, String> 
     Ok(fields)
 }
 
+/// Gen 1 fills the new-game PC with `ld a, POTION; ld [wCurItem], a; ld a, 1; ld [wItemQuantity], a`
+/// (pokered `oak_speech.asm`); `item` points at POTION. Both values become a full Rare Candy stack.
+fn give_rare_candies(rom: &mut [u8], item: usize) -> Result<(), String> {
+    let code = rom.get(item - 1..item + 6).ok_or("The new-game PC code is outside the ROM.")?;
+    if code[0] != LD_A || code[2] != LD_ADDRESS_A || code[5] != LD_A {
+        return Err("The new-game PC code isn't where the ini says, so no Rare Candies.".into());
+    }
+    rom[item] = RARE_CANDY;
+    rom[item + 5] = MAX_ITEM_STACK;
+    Ok(())
+}
+
 pub fn randomize(mut rom: Vec<u8>, seed: u64, options: &Options, info: &GbcRomInfo, pool: &SpeciesPool) -> Result<Vec<u8>, String> {
     let mut rng = StdRng::seed_from_u64(seed);
     let pick_byte = |rom: &[u8], offset: usize, rng: &mut StdRng| -> Result<u8, String> { Ok(pool.pick(byte(rom, offset)? as u16, rng) as u8) };
@@ -259,6 +275,11 @@ pub fn randomize(mut rom: Vec<u8>, seed: u64, options: &Options, info: &GbcRomIn
             rom[field] = pick_byte(&rom, field, &mut rng)?;
         }
     }
+    if options.rare_candies_in_pc
+        && let Some(item) = info.pc_potion
+    {
+        give_rare_candies(&mut rom, item)?;
+    }
     // the header's global checksum stays as it was: it tells same-titled languages apart (Gen 1),
     // and real hardware ignores it
     Ok(rom)
@@ -275,6 +296,15 @@ mod tests {
         rom[0x0100..0x0102].copy_from_slice(&0x0200u16.to_le_bytes()); // bank 0 pointer
         assert_eq!(read_pointer(&rom, 0x8000).unwrap(), 0x8123);
         assert_eq!(read_pointer(&rom, 0x0100).unwrap(), 0x0200);
+    }
+
+    #[test]
+    fn the_new_game_pc_gets_a_full_stack_of_rare_candies_only_where_the_code_matches() {
+        let mut rom = vec![0u8; 16];
+        rom[3..10].copy_from_slice(&[LD_A, 0x14, LD_ADDRESS_A, 0x1D, 0xCF, LD_A, 1]); // POTION × 1
+        give_rare_candies(&mut rom, 4).unwrap();
+        assert_eq!((rom[4], rom[9]), (RARE_CANDY, MAX_ITEM_STACK));
+        assert!(give_rare_candies(&mut rom, 5).is_err(), "other code stays untouched");
     }
 
     #[test]

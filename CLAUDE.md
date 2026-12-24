@@ -50,6 +50,7 @@ core/                           Rust crate (cdylib + rlib): wasm-bindgen, crc32f
   src/lib.rs                    WASM boundary: Options, randomize_rom, randomize_rom_batch,
                                 rom_info; test ROM helper
   src/zip.rs                    ZipWriter (stored entries, handed out piece by piece)
+  src/bps.rs                    BPS patch writer (SourceRead/TargetRead only)
   src/ini/mod.rs                split_section, parse_field, parse_hex_u32
   src/rom_registry/gen3.rs      RomInfo; parses the embedded gen3_offsets.ini once (OnceLock),
                                 resolves CopyFrom, lookup_rom()
@@ -94,7 +95,8 @@ Public WASM API:
 - `Options` fields: `randomize_wild_pokemon`, `randomize_starter`,
   `randomize_static_encounters`, `randomize_trainer_battles`, `ban_legendaries`,
   `similar_strength`, `unique_wild_pokemon`, `legendaries_stay_legendary`,
-  `rare_candies_in_pc`, `spoiler_log` (only `RomBatch` adds the log, as
+  `rare_candies_in_pc`, `bps_patches` (`RomBatch` stores `<name>.bps` instead of the ROM),
+  `spoiler_log` (only `RomBatch` adds the log, as
   `<rom name>.txt` right after its ROM). Defaults in `Options::new()` are mirrored by
   `ALL_OPTIONS` in `web/src/hooks/useRandomizerApp.ts`; `web/src/lib/wasm.ts` maps the
   camelCase fields.
@@ -236,7 +238,8 @@ Done:
 - Randomizers: wild encounters, starters, static encounters, trainer teams (including
   Mossdeep Steven); each one can be toggled. Rules: no legendaries, similar strength, unique
   wild Pokémon, legendaries only swap with legendaries.
-- Extras: 999 Rare Candies in the starting PC; a spoiler log per ROM.
+- Extras: 999 Rare Candies in the starting PC; a spoiler log per ROM; BPS patches instead of
+  ROMs (an Emerald patch is well under 200 KB; checked with a test applier, not an outside tool).
 - Save tools: move fainted party Pokémon into the PC, set the money (also for a start save,
   which gives every run that start money).
 - Download: as many ROMs as the user picks (up to 50 for GBA) with consecutive seeds as one
@@ -268,8 +271,7 @@ A feature is only done when it works on every supported version, or the gap is l
      after the first; a real patch changes control flow (Birch's speech is C code, the starter
      choice a Route 101 script), so it needs research and in-emulator testing per version.
 3. **Gen 4 and Gen 5 (DS)**, with every feature above.
-4. IPS/BPS patch export.
-5. **Gen 1 and Gen 2 (GBC)**, with every feature above.
+4. **Gen 1 and Gen 2 (GBC)**, with every feature above.
 
 Manual verification trick: in mGBA's memory viewer, a file offset `X` appears at address
 `0x08000000 + X`; the words are shown byte-reversed (little-endian).

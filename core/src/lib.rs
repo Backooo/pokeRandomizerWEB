@@ -2,6 +2,7 @@ use crc32fast::*;
 use rand::{SeedableRng, rngs::StdRng};
 use wasm_bindgen::prelude::*;
 
+mod bps;
 mod gen3;
 mod ini;
 mod rom_registry;
@@ -48,6 +49,8 @@ pub struct Options {
     pub rare_candies_in_pc: bool,
     /// Only `RomBatch` can add the log, as a `.txt` next to each ROM.
     pub spoiler_log: bool,
+    /// `RomBatch` stores a `.bps` patch against the original ROM instead of each ROM.
+    pub bps_patches: bool,
 }
 
 #[wasm_bindgen]
@@ -65,6 +68,7 @@ impl Options {
             legendaries_stay_legendary: false,
             rare_candies_in_pc: false,
             spoiler_log: false,
+            bps_patches: false,
         }
     }
 }
@@ -123,16 +127,21 @@ impl RomBatch {
     }
 
     /// The next piece: the ROM randomized with `seed`, stored as `name`. It is byte-identical
-    /// to `randomize_rom` with the same seed and options. With `spoiler_log` the piece also
-    /// holds the log, named like the ROM with `.txt`.
+    /// to `randomize_rom` with the same seed and options. With `bps_patches` it is a `.bps`
+    /// patch instead; with `spoiler_log` the piece also holds the log (`.txt`).
     pub fn add_rom(&mut self, name: &str, seed: u64) -> Result<Vec<u8>, JsValue> {
         let rom = randomize(self.rom.clone(), seed, &self.options, self.rom_info, &self.pool);
-        let mut piece = self.zip.add(name, &rom).map_err(JsValue::from_str)?;
+        let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
+        let mut piece = if self.options.bps_patches {
+            self.zip.add(&format!("{stem}.bps"), &bps::create(&self.rom, &rom))
+        } else {
+            self.zip.add(name, &rom)
+        }
+        .map_err(JsValue::from_str)?;
         if self.options.spoiler_log {
             let title = format!("{}, seed {}\nOptions: {}", self.rom_info.name, seed, self.options.summary());
             let log = spoiler_log(&rom, self.rom_info, &title);
-            let log_name = format!("{}.txt", name.rsplit_once('.').map_or(name, |(stem, _)| stem));
-            piece.extend(self.zip.add(&log_name, log.as_bytes()).map_err(JsValue::from_str)?);
+            piece.extend(self.zip.add(&format!("{stem}.txt"), log.as_bytes()).map_err(JsValue::from_str)?);
         }
         Ok(piece)
     }
@@ -280,6 +289,7 @@ mod tests {
             legendaries_stay_legendary: false,
             rare_candies_in_pc: false,
             spoiler_log: false,
+            bps_patches: false,
         };
         assert!(randomize_rom(rom.clone(), 7, everything_off).unwrap() == rom, "nothing selected, nothing changed");
     }

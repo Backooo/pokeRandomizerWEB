@@ -33,6 +33,7 @@ export interface RandomizeOptions {
   legendarySwaps: boolean;
   rareCandies: boolean;
   spoilerLog: boolean;
+  bpsPatches: boolean;
 }
 
 // the wasm side takes ownership of Options, so every call needs a fresh one
@@ -48,6 +49,7 @@ function toWasmOptions(options: RandomizeOptions): Options {
   wasmOptions.legendaries_stay_legendary = options.legendarySwaps;
   wasmOptions.rare_candies_in_pc = options.rareCandies;
   wasmOptions.spoiler_log = options.spoilerLog;
+  wasmOptions.bps_patches = options.bpsPatches;
   return wasmOptions;
 }
 

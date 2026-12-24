@@ -54,6 +54,7 @@ export const ALL_OPTIONS: RandomizeOptions = {
   legendarySwaps: false,
   rareCandies: false,
   spoilerLog: false,
+  bpsPatches: false,
 };
 
 function randomSeed(): string {
@@ -207,8 +208,8 @@ export function useRandomizerApp() {
         const save = saveBytesRef.current;
         const firstSeed = BigInt(seedStr);
         const lastSeed = (firstSeed + BigInt(count - 1)).toString();
-        // one ROM without a save or log stays a plain ROM file; everything else needs a ZIP
-        const zipped = count > 1 || save !== null || options.spoilerLog;
+        // one plain ROM is a single file; several files (ROMs, saves, logs, patches) need a ZIP
+        const zipped = count > 1 || save !== null || options.spoilerLog || options.bpsPatches;
         const blob = zipped
           ? await randomizeBatch(bytes, firstSeed, count, options, base, extension, save, (done) =>
               dispatch({ type: "RANDOMIZE_PROGRESS", done }),

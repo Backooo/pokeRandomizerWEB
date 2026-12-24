@@ -33,6 +33,7 @@ const RULES: Choice[] = [
 const EXTRAS: Choice[] = [
   { key: "rareCandies", title: "999 Rare Candies", description: "Your starting PC holds them instead of a Potion" },
   { key: "spoilerLog", title: "Spoiler log", description: "A .txt per ROM: every route, starter, static & trainer team" },
+  { key: "bpsPatches", title: "BPS patches", description: "A small .bps per seed instead of the ROM, to share runs" },
 ];
 
 export function OptionsPanel({ value, onChange, disabled }: OptionsPanelProps) {

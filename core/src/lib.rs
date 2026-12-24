@@ -5,18 +5,24 @@ use wasm_bindgen::prelude::*;
 mod gen3;
 mod ini;
 mod rom_registry;
+mod zip;
 
-use rom_registry::lookup_rom;
+use rom_registry::{RomInfo, lookup_rom};
+use zip::ZipWriter;
 
 use crate::gen3::{
     item_generator::give_rare_candies,
     obedience::patch_mew_deoxys_obedience,
     read_valid_species,
+    species_pool::{SpeciesPool, find_base_stats_table, read_base_stat_totals},
     starters::{randomize_frlg_starters, randomize_starters},
     static_encounters::randomize_static_encounters,
     trainer_battles::{randomize_all_trainer_battles, randomize_mossdeep_steven},
     wild_encounters::randomize_all_encounters,
 };
+
+/// Most ROMs one download may hold; 10 Emerald ROMs already make a 160 MB ZIP.
+const MAX_BATCH_ROMS: u32 = 10;
 
 #[cfg(test)]
 const ROM_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../roms/");
@@ -36,6 +42,7 @@ pub struct Options {
     pub randomize_static_encounters: bool,
     pub randomize_trainer_battles: bool,
     pub ban_legendaries: bool,
+    pub similar_strength: bool,
     pub rare_candies_in_pc: bool,
 }
 
@@ -49,6 +56,7 @@ impl Options {
             randomize_static_encounters: true,
             randomize_trainer_battles: true,
             ban_legendaries: false,
+            similar_strength: false,
             rare_candies_in_pc: false,
         }
     }
@@ -64,54 +72,83 @@ pub fn rom_info(input: &[u8]) -> String {
 }
 
 #[wasm_bindgen]
-pub fn randomize_rom(mut rom: Vec<u8>, seed: u64, options: Options) -> Result<Vec<u8>, JsValue> {
-    let mut rng = StdRng::seed_from_u64(seed);
-    let rom_info = match lookup_rom(hash(&rom)) {
-        Some(info) => info,
-        None => return Err(JsValue::from_str("Unknown ROM")),
-    };
-    let valid_species = read_valid_species(
-        &rom,
-        rom_info.pokedex_order_offset.try_into().unwrap(),
-        rom_info.pokemon_count.try_into().unwrap(),
-        options.ban_legendaries
+pub fn randomize_rom(rom: Vec<u8>, seed: u64, options: Options) -> Result<Vec<u8>, JsValue> {
+    let (rom_info, pool) = prepare(&rom, &options)?;
+    Ok(randomize(rom, seed, &options, rom_info, &pool))
+}
+
+/// Randomizes `count` ROMs with the seeds `first_seed`, `first_seed + 1`, … into one ZIP, named
+/// `<base_name>-seed<seed>.gba`. With a `save`, every ROM gets a copy named like it, which
+/// emulators load automatically, so a new run can start where that save was made.
+#[wasm_bindgen]
+pub fn randomize_rom_batch(
+    rom: Vec<u8>,
+    first_seed: u64,
+    count: u32,
+    options: Options,
+    base_name: &str,
+    save: Option<Vec<u8>>,
+) -> Result<Vec<u8>, JsValue> {
+    if !(1..=MAX_BATCH_ROMS).contains(&count) {
+        return Err(JsValue::from_str("A download holds 1 to 10 ROMs."));
+    }
+    let (rom_info, pool) = prepare(&rom, &options)?;
+    let save_len = save.as_ref().map_or(0, Vec::len);
+    // 1 KB per ROM covers headers and names up to a few hundred bytes
+    let mut zip = ZipWriter::with_capacity(count as usize * (rom.len() + save_len + 1024));
+    for i in 0..count as u64 {
+        let seed = first_seed.wrapping_add(i);
+        let name = format!("{base_name}-seed{seed}");
+        zip.add(&format!("{name}.gba"), &randomize(rom.clone(), seed, &options, rom_info, &pool));
+        if let Some(save) = &save {
+            zip.add(&format!("{name}.sav"), save);
+        }
+    }
+    Ok(zip.finish())
+}
+
+/// The work every ROM of one request shares: detection and the species pool.
+fn prepare(rom: &[u8], options: &Options) -> Result<(&'static RomInfo, SpeciesPool), JsValue> {
+    let rom_info = lookup_rom(hash(rom)).ok_or_else(|| JsValue::from_str("Unknown ROM"))?;
+    let pokemon_count = rom_info.pokemon_count as usize;
+    let species = read_valid_species(
+        rom,
+        rom_info.pokedex_order_offset as usize,
+        pokemon_count,
+        options.ban_legendaries,
     );
+    let base_stat_totals = if options.similar_strength {
+        let totals = find_base_stats_table(rom).and_then(|table| read_base_stat_totals(rom, table, pokemon_count));
+        Some(totals.ok_or_else(|| JsValue::from_str("Couldn't find the base stats in this ROM."))?)
+    } else {
+        None
+    };
+    Ok((rom_info, SpeciesPool::new(species, base_stat_totals)))
+}
+
+fn randomize(mut rom: Vec<u8>, seed: u64, options: &Options, rom_info: &RomInfo, pool: &SpeciesPool) -> Vec<u8> {
+    let mut rng = StdRng::seed_from_u64(seed);
     if options.randomize_wild_pokemon {
-        randomize_all_encounters(
-            &mut rom,
-            rom_info.wild_pokemon_table_offset.try_into().unwrap(),
-            &valid_species,
-            &mut rng,
-        );
+        randomize_all_encounters(&mut rom, rom_info.wild_pokemon_table_offset as usize, pool, &mut rng);
     }
     if options.randomize_starter {
         let randomize = if rom_info.is_frlg { randomize_frlg_starters } else { randomize_starters };
-        randomize(
-            &mut rom,
-            rom_info.starter_pokemon_offset.try_into().unwrap(),
-            &valid_species,
-            &mut rng,
-        );
+        randomize(&mut rom, rom_info.starter_pokemon_offset as usize, pool, &mut rng);
     }
     if options.randomize_static_encounters {
-        randomize_static_encounters(
-            &mut rom,
-            &rom_info.static_encounters,
-            &valid_species,
-            &mut rng,
-        );
+        randomize_static_encounters(&mut rom, &rom_info.static_encounters, pool, &mut rng);
     }
     if options.randomize_trainer_battles {
         randomize_all_trainer_battles(
             &mut rom,
-            rom_info.trainer_data_offset.try_into().unwrap(),
-            rom_info.trainer_entry_size.try_into().unwrap(),
-            rom_info.trainer_count.try_into().unwrap(),
-            &valid_species,
+            rom_info.trainer_data_offset as usize,
+            rom_info.trainer_entry_size as usize,
+            rom_info.trainer_count as usize,
+            pool,
             &mut rng,
         );
         if let Some(offset) = rom_info.mossdeep_steven_offset {
-            randomize_mossdeep_steven(&mut rom, offset as usize, &valid_species, &mut rng);
+            randomize_mossdeep_steven(&mut rom, offset as usize, pool, &mut rng);
         }
     }
     // only these hand the player Pokémon, and a randomized Mew or Deoxys would disobey
@@ -121,7 +158,7 @@ pub fn randomize_rom(mut rom: Vec<u8>, seed: u64, options: Options) -> Result<Ve
     if options.rare_candies_in_pc {
         give_rare_candies(&mut rom, rom_info.pc_potion_offset as usize);
     }
-    Ok(rom)
+    rom
 }
 
 #[cfg(test)]
@@ -148,9 +185,53 @@ mod tests {
             randomize_static_encounters: false,
             randomize_trainer_battles: false,
             ban_legendaries: false,
+            similar_strength: false,
             rare_candies_in_pc: false,
         };
         assert!(randomize_rom(rom.clone(), 7, everything_off).unwrap() == rom, "nothing selected, nothing changed");
+    }
+
+    #[test]
+    #[ignore = "requires a local Emerald (U) ROM file that is not checked into the repo"]
+    fn a_batch_holds_one_rom_per_seed_plus_a_save_copy_named_like_it() {
+        let rom = read_test_rom(EMERALD_U);
+        let save = vec![0x5A; 128];
+        let zip = randomize_rom_batch(rom.clone(), 41, 3, Options::new(), "Emerald", Some(save.clone())).unwrap();
+
+        let entries = zip::read_stored_zip(&zip);
+        let names: Vec<&str> = entries.iter().map(|(name, _)| name.as_str()).collect();
+        assert_eq!(names, [
+            "Emerald-seed41.gba", "Emerald-seed41.sav",
+            "Emerald-seed42.gba", "Emerald-seed42.sav",
+            "Emerald-seed43.gba", "Emerald-seed43.sav",
+        ]);
+        for (i, seed) in (41..44).enumerate() {
+            let single = randomize_rom(rom.clone(), seed, Options::new()).unwrap();
+            assert!(entries[i * 2].1 == single, "seed {} in the batch must match a single download", seed);
+            assert_eq!(entries[i * 2 + 1].1, save);
+        }
+    }
+
+    #[test]
+    #[ignore = "requires a local Emerald (U) ROM file that is not checked into the repo"]
+    fn similar_strength_keeps_route_101_weak() {
+        let rom = read_test_rom(EMERALD_U);
+        let mut options = Options::new();
+        options.similar_strength = true;
+        let randomized = randomize_rom(rom.clone(), 5, options).unwrap();
+
+        let totals = read_base_stat_totals(&rom, find_base_stats_table(&rom).unwrap(), 411).unwrap();
+        let info = lookup_rom(hash(&rom)).unwrap();
+        let route_101 = &read_all_headers(&rom, info.wild_pokemon_table_offset as usize)
+            .into_iter()
+            .find(|h| (h.map_group, h.map_num) == (0, 16))
+            .expect("Route 101 is group 0, num 16");
+        let slots = read_info(&randomized, route_101.land_mons_offset.unwrap() as usize).wild_pokemon_offset as usize;
+        for i in 0..12 {
+            let total = totals[species_at(&randomized, slots + i * 4 + 2) as usize];
+            // Poochyena, Zigzagoon and Wurmple have 220 to 240; ±10 % plus widening stays well below 300
+            assert!(total < 300, "Route 101 slot {} got a species with base stat total {}", i, total);
+        }
     }
 
     fn species_at(rom: &[u8], offset: usize) -> u16 {
@@ -165,7 +246,7 @@ mod tests {
     fn forcing_one_species_reaches_every_location_in_a_real_rom() {
         let mut rom = read_test_rom(EMERALD_U);
         let info = lookup_rom(hash(&rom)).expect("Emerald (U) must be a known ROM");
-        let forced = [FORCED];
+        let forced = SpeciesPool::uniform(vec![FORCED]);
         let mut rng = StdRng::seed_from_u64(0);
 
         let wild_offset = info.wild_pokemon_table_offset as usize;

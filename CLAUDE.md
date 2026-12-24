@@ -13,6 +13,13 @@ is no server. An open-source release is planned.
 
 - **Goal:** a genuinely useful tool. The project started as a way for the maintainer to
   learn Rust; since Dec 2026 Claude writes the code (see section 9).
+- **What success means (maintainer's words, paraphrased):** setting up a Nuzlocke run is fast
+  and trouble-free, with optional choices that make the run easier or harder. The old pain:
+  generating several ROMs in a desktop randomizer (a run can end any moment, so the next ROM
+  should be ready), cheating in Rare Candies, playing the intro again every time.
+- **"Trouble-free"** means the ROM never breaks and nothing ruins a run except luck. A strong
+  Pokémon on Route 1 or a brutal early trainer *is* Nuzlocke luck, so similar strength stays an
+  optional, default-off choice; things like a disobedient Mew or a missing HM user are bugs.
 - **The finished product offers every feature for every supported version** (every game,
   language and revision). Other versions are part of the product, not an optional extra.
 - `randomize.sh` (a TypeScript port of UPR-ZX, Gen 1–4, in-browser) already covers
@@ -39,11 +46,14 @@ is no server. An open-source release is planned.
 
 ```
 core/                           Rust crate (cdylib + rlib): wasm-bindgen, crc32fast, rand
-  src/lib.rs                    WASM boundary: Options, randomize_rom, rom_info; test ROM helper
+  src/lib.rs                    WASM boundary: Options, randomize_rom, randomize_rom_batch,
+                                rom_info; test ROM helper
+  src/zip.rs                    ZipWriter (stored entries only) for the multi-ROM download
   src/ini/mod.rs                split_section, parse_field, parse_hex_u32
   src/rom_registry/gen3.rs      RomInfo; parses the embedded gen3_offsets.ini once (OnceLock),
                                 resolves CopyFrom, lookup_rom()
-  src/gen3/mod.rs               HasSpecies, set_random, write_u16, read_valid_species
+  src/gen3/mod.rs               HasSpecies, set_random, read_u16/write_u16, read_valid_species
+  src/gen3/species_pool.rs      SpeciesPool (uniform or similar strength), base stats table
   src/gen3/constants.rs         START_ADDRESS, GEN3_LEGENDARIES, RARE_CANDY, MAX_PC_ITEM_QUANTITY
   src/gen3/wild_encounters.rs   header/info/slot parsing, randomize + write
   src/gen3/starters.rs          randomize_starters (RSE), randomize_frlg_starters
@@ -70,16 +80,23 @@ Public WASM API:
 - `randomize_rom(rom: Vec<u8>, seed: u64, options: Options) -> Result<Vec<u8>, JsValue>`.
   JS passes a `Uint8Array`, a **`BigInt`** seed and a fresh `Options` per call
   (`randomize_rom` takes ownership). An unknown ROM throws.
+- `randomize_rom_batch(rom, first_seed, count, options, base_name, save: Option<Vec<u8>>)`
+  → a ZIP with `count` (1–10, `MAX_BATCH_ROMS`) ROMs `<base_name>-seed<seed>.gba` for the seeds
+  `first_seed..first_seed+count`, plus a `<same name>.sav` copy of `save` per ROM if given.
+  Entry `i` is byte-identical to `randomize_rom(rom, first_seed + i, options)` (tested). The
+  frontend uses it whenever more than one ROM or a start save is chosen.
 - `Options` fields: `randomize_wild_pokemon`, `randomize_starter`,
   `randomize_static_encounters`, `randomize_trainer_battles`, `ban_legendaries`,
-  `rare_candies_in_pc`. Defaults in `Options::new()` are mirrored by `ALL_OPTIONS` in
-  `web/src/hooks/useRandomizerApp.ts`; `web/src/lib/wasm.ts` maps the camelCase fields.
+  `similar_strength`, `rare_candies_in_pc`. Defaults in `Options::new()` are mirrored by
+  `ALL_OPTIONS` in `web/src/hooks/useRandomizerApp.ts`; `web/src/lib/wasm.ts` maps the
+  camelCase fields.
 - `rom_info(&[u8]) -> String` (display name or `"Unknown ROM"`).
 
 ## 4. Pipeline and conventions
 
-`randomize_rom`: hash the ROM (CRC32) → `lookup_rom()` → `RomInfo` →
-`read_valid_species()` → create **one** `StdRng::seed_from_u64(seed)` → pass the same
+`prepare` (once per request): hash the ROM (CRC32) → `lookup_rom()` → `RomInfo` →
+`read_valid_species()` → `SpeciesPool` (with base stat totals if `similar_strength`).
+`randomize` (once per ROM): create **one** `StdRng::seed_from_u64(seed)` → pass the same
 `&mut rng` through every enabled randomizer in this order: wild encounters, starters, static
 encounters, trainers (then Mossdeep Steven) → fixed patches (Mew/Deoxys obedience when wild,
 starters or statics are on; Rare Candies) → return the ROM.
@@ -88,6 +105,11 @@ starters or statics are on; Rare Candies) → return the ROM.
 - Same seed + same options must always produce the same ROM.
 - **Append new randomizers after the existing ones**, so existing categories keep their
   results for a given seed.
+- Every randomizer picks through `SpeciesPool::pick(original, rng)`. Without similar strength
+  it makes exactly the draw the code always made (`species[rng.gen_range(0..len)]`, tested),
+  so old seeds still give the same Pokémon.
+- Before and after a pure refactor, compare `hash(randomize_rom(Emerald, seed, …))` for a few
+  seeds; it must not change.
 - Randomizers change **species only**; levels, moves, held items and IVs stay. Patches that
   aren't random (Rare Candies) are separate options, shown under "Extras" in the UI.
 
@@ -142,6 +164,16 @@ starters or statics are on; Rare Candies) → return the ROM.
   `+0` and `+0x16` makes both compare against species 0 (UPR-FVX does the same). Emerald (U):
   `0x45C70`. Ruby/Sapphire have no such check. Found by signature, so no per-ROM offsets;
   FRLG is unverified (no ROM).
+- **Base stats (all Gen 3):** the ini has `PokemonStats` only for Ruby/Sapphire, so
+  `find_base_stats_table` searches for Bulbasaur's entry (`2D 31 31 2D 41 41 0C 03 2D 40`:
+  stats 45/49/49/45/65/65, Grass/Poison, catch rate 45, EXP 64); the table starts one 28-byte
+  entry earlier (entry 0 is empty). Base stat total = sum of the first 6 bytes. Emerald (U):
+  `0x3203CC`; Sapphire (U) `0x1FEBA8` matches its ini value. Similar strength: ±10 % of the
+  original's total, widened by 5 % until at least 3 species qualify (UPR's approach).
+- **Start save:** a save made before the starter choice works with every randomized ROM of the
+  same game version, because the randomizers only change ROM data that is read after that point.
+  Exception: the new-game PC items are copied into the save at new game, so they come from
+  the save, not from the ROM's Rare Candy option.
 - **New-game PC items:** `PCPotionOffset` points at the PC item list: `item_id u16`,
   `quantity u16` slots ending with `{0, 0}`. Vanilla is Potion (13) × 1. A PC slot holds
   up to 999. Checked on Emerald (U) and Sapphire (U).
@@ -162,8 +194,10 @@ Done:
   15 FireRed/LeafGreen: every language and revision with its own `CRC32` in the ini),
   parsed at runtime from the embedded ini.
 - Randomizers: wild encounters, starters, static encounters, trainer teams (including
-  Mossdeep Steven); each one can be toggled; optional legendary ban.
+  Mossdeep Steven); each one can be toggled; optional legendary ban and similar strength.
 - Extras: 999 Rare Candies in the starting PC.
+- Download: up to 10 ROMs with consecutive seeds as one ZIP, optionally with a copy of a
+  start save per ROM (made before the starter choice, so "Continue" starts the next run).
 - Mew and Deoxys obey in Emerald/FRLG when they can come from randomization.
 - Frontend: upload, ROM detection, options, seed, download.
 - Tests: unit tests on synthetic byte buffers, plus `#[ignore]` tests against Emerald (U),
@@ -173,12 +207,17 @@ Not verified:
 - In-game behaviour on FireRed/LeafGreen and on non-English ROMs (only Emerald (U) and
   Sapphire (U) ROMs are available locally). FRLG starter offsets come from UPR-FVX.
 - The Mew/Deoxys patch in-game (only checked at byte level in Emerald (U)).
+- The start save in an emulator, and the new download controls in a browser (built and
+  type-checked only). The ZIP itself was extracted with `Expand-Archive` and `tar`.
 
 ## 7. Roadmap
 
 A feature is only done when it works on every supported version, or the gap is listed here.
 
 1. **Close the Gen 3 gaps:**
+   - HM users: under Nuzlocke rules a player may catch nothing that can learn Cut, Surf or
+     Strength. UPR fixes this with full HM compatibility (`PokemonTMHMCompat` in the ini,
+     8 bytes per species, HMs are bits 50–57); not built yet.
    - FRLG: Prof. Oak's starter text still names the original starters (needs a Gen 3 text
      encoder; `StarterText[]` in the ini says where).
    - FRLG: Pokémon outside the Kanto Dex need the National Dex for some evolutions (UPR offers
@@ -188,7 +227,9 @@ A feature is only done when it works on every supported version, or the gap is l
    - custom start money (fixed-offset patch)
    - optional **no-duplicate-species** constraint (shared state across all randomize calls plus retry logic)
    - save-file editor that auto-boxes fainted party members (`.sav`, sector checksums; PKHeX as reference)
-   - stretch: skip the intro and pre-fill name/gender (script bytecode patch, unresearched)
+   - stretch: skip the intro and pre-fill name/gender. The start save already covers every run
+     after the first; a real patch changes control flow (Birch's speech is C code, the starter
+     choice a Route 101 script), so it needs research and in-emulator testing per version.
    - legendaries only swap with other legendaries
 3. **Gen 4 and Gen 5 (DS)**, with every feature above.
 4. IPS/BPS patch export.

@@ -1,6 +1,7 @@
-use rand::{Rng, rngs::StdRng};
+use rand::rngs::StdRng;
 use crate::gen3::HasSpecies;
-use crate::gen3::{set_random, write_u16};
+use crate::gen3::species_pool::SpeciesPool;
+use crate::gen3::{read_u16, set_random, write_u16};
 use crate::gen3::constants::START_ADDRESS;
 
 
@@ -17,6 +18,10 @@ pub struct TrainerPokemon {
 }
 
 impl HasSpecies for TrainerPokemon {
+    fn species(&self) -> u16 {
+        self.species
+    }
+
     fn set_species(&mut self, species: u16) {
         self.species = species;
     }
@@ -57,27 +62,29 @@ pub fn write_trainer_species(rom: &mut Vec<u8>, offset: usize, slots: &[TrainerP
     }
 }
 
-pub fn randomize_trainer_slot(rom: &mut Vec<u8>, offset: usize, entry_size: usize, valid_species: &[u16], rng: &mut StdRng) {
+pub fn randomize_trainer_slot(rom: &mut Vec<u8>, offset: usize, entry_size: usize, pool: &SpeciesPool, rng: &mut StdRng) {
     let header = read_trainer_header(rom, offset, entry_size);
     let step = if header.poke_data_type & 1 != 0 {16} else {8};
     let count = header.num_pokemon as usize;
     let mut slots = read_trainer_pokemon_slots(rom, header.pokemon_offset, count, step);
-    set_random(&mut slots, valid_species, rng);
+    set_random(&mut slots, pool, rng);
     write_trainer_species(rom, header.pokemon_offset, &slots, step);
 }
 
-pub fn randomize_all_trainer_battles(rom: &mut Vec<u8>, table_offset: usize, entry_size: usize, trainer_count: usize, valid_species: &[u16], rng: &mut StdRng) {
+pub fn randomize_all_trainer_battles(rom: &mut Vec<u8>, table_offset: usize, entry_size: usize, trainer_count: usize, pool: &SpeciesPool, rng: &mut StdRng) {
     for i in 0..trainer_count {
         let offset = table_offset + i * entry_size;
-        randomize_trainer_slot(rom, offset, entry_size, valid_species, rng);
+        randomize_trainer_slot(rom, offset, entry_size, pool, rng);
     }
 }
 
 /// Steven's partner team in the Mossdeep multi battle (Emerald only) lives outside the trainer
 /// table: 3 entries of 20 bytes (`species u16`, IV, level, nature, 6 EVs, 4 moves).
-pub fn randomize_mossdeep_steven(rom: &mut Vec<u8>, offset: usize, valid_species: &[u16], rng: &mut StdRng) {
+pub fn randomize_mossdeep_steven(rom: &mut Vec<u8>, offset: usize, pool: &SpeciesPool, rng: &mut StdRng) {
     for i in 0..3 {
-        write_u16(rom, offset + i * 20, valid_species[rng.gen_range(0..valid_species.len())]);
+        let pos = offset + i * 20;
+        let species = pool.pick(read_u16(rom, pos), rng);
+        write_u16(rom, pos, species);
     }
 }
 
@@ -86,8 +93,8 @@ mod tests {
     use super::*;
     use rand::SeedableRng;
 
-    fn all_species() -> Vec<u16> {
-        (1..387).collect()
+    fn all_species() -> SpeciesPool {
+        SpeciesPool::uniform((1..387).collect())
     }
 
     #[test]
@@ -283,7 +290,7 @@ mod tests {
         let mut rom = vec![0xAAu8; 2 + 3 * 20 + 2];
         let mut rng = StdRng::seed_from_u64(5);
 
-        randomize_mossdeep_steven(&mut rom, 2, &[7], &mut rng);
+        randomize_mossdeep_steven(&mut rom, 2, &SpeciesPool::uniform(vec![7]), &mut rng);
 
         let mut expected = vec![0xAAu8; rom.len()];
         for i in 0..3 {
@@ -305,7 +312,8 @@ mod tests {
         let entry_size = 40;
         let trainer_count = 0x357;
 
-        randomize_all_trainer_battles(&mut randomized, table_offset, entry_size, trainer_count, &valid_species, &mut rng);
+        let pool = SpeciesPool::uniform(valid_species.clone());
+        randomize_all_trainer_battles(&mut randomized, table_offset, entry_size, trainer_count, &pool, &mut rng);
 
         let mut changed_count = 0;
         for i in 0..trainer_count {

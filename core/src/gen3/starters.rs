@@ -1,9 +1,12 @@
-use rand::{Rng, rngs::StdRng};
-use crate::gen3::write_u16;
+use rand::rngs::StdRng;
+use crate::gen3::species_pool::SpeciesPool;
+use crate::gen3::{read_u16, write_u16};
 
-pub fn randomize_starters(rom: &mut Vec<u8>, offset: usize, valid_species: &[u16], rng: &mut StdRng) {
+pub fn randomize_starters(rom: &mut Vec<u8>, offset: usize, pool: &SpeciesPool, rng: &mut StdRng) {
     for i in 0..3 {
-        write_u16(rom, offset + i * 2, valid_species[rng.gen_range(0..valid_species.len())]);
+        let pos = offset + i * 2;
+        let species = pool.pick(read_u16(rom, pos), rng);
+        write_u16(rom, pos, species);
     }
 }
 
@@ -12,8 +15,9 @@ const FRLG_STARTER_OFFSETS: [usize; 3] = [0, 515, 461];
 /// 5 bytes after its own species, each script names the rival's pick: the next starter.
 const FRLG_RIVAL_PICK_OFFSET: usize = 5;
 
-pub fn randomize_frlg_starters(rom: &mut Vec<u8>, offset: usize, valid_species: &[u16], rng: &mut StdRng) {
-    let starters: Vec<u16> = (0..3).map(|_| valid_species[rng.gen_range(0..valid_species.len())]).collect();
+pub fn randomize_frlg_starters(rom: &mut Vec<u8>, offset: usize, pool: &SpeciesPool, rng: &mut StdRng) {
+    let starters: Vec<u16> =
+        FRLG_STARTER_OFFSETS.iter().map(|ball| pool.pick(read_u16(rom, offset + ball), rng)).collect();
     for (i, ball_offset) in FRLG_STARTER_OFFSETS.iter().enumerate() {
         write_u16(rom, offset + ball_offset, starters[i]);
         write_u16(rom, offset + ball_offset + FRLG_RIVAL_PICK_OFFSET, starters[(i + 1) % 3]);
@@ -29,8 +33,8 @@ mod tests {
         u16::from_le_bytes([rom[offset], rom[offset + 1]])
     }
 
-    fn all_species() -> Vec<u16> {
-        (1..387).collect()
+    fn all_species() -> SpeciesPool {
+        SpeciesPool::uniform((1..387).collect())
     }
 
     #[test]
@@ -51,7 +55,7 @@ mod tests {
     fn only_picks_from_the_given_valid_species() {
         let mut rom = vec![0u8; 32];
         let mut rng = StdRng::seed_from_u64(11);
-        let valid_species = vec![7u16, 13u16];
+        let valid_species = SpeciesPool::uniform(vec![7, 13]);
 
         randomize_starters(&mut rom, 10, &valid_species, &mut rng);
 

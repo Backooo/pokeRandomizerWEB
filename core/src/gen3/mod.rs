@@ -1,6 +1,7 @@
-use rand::{Rng, rngs::StdRng};
+use rand::rngs::StdRng;
 
 use crate::gen3::constants::GEN3_LEGENDARIES;
+use crate::gen3::species_pool::SpeciesPool;
 
 pub mod starters;
 pub mod static_encounters;
@@ -9,9 +10,16 @@ pub mod wild_encounters;
 pub mod constants;
 pub mod item_generator;
 pub mod obedience;
+pub mod species_pool;
 
 pub trait HasSpecies {
+    fn species(&self) -> u16;
     fn set_species(&mut self, species: u16);
+}
+
+/// Reads a little-endian `u16`, the byte order of every Gen 3 value.
+pub fn read_u16(rom: &[u8], offset: usize) -> u16 {
+    u16::from_le_bytes([rom[offset], rom[offset + 1]])
 }
 
 /// Writes `value` little-endian at `offset`, the byte order of every Gen 3 value.
@@ -19,10 +27,9 @@ pub fn write_u16(rom: &mut [u8], offset: usize, value: u16) {
     rom[offset..offset + 2].copy_from_slice(&value.to_le_bytes());
 }
 
-pub fn set_random<T: HasSpecies>(slots: &mut Vec<T>, valid_species: &[u16], rng: &mut StdRng) {
+pub fn set_random<T: HasSpecies>(slots: &mut [T], pool: &SpeciesPool, rng: &mut StdRng) {
     for pokemon in slots {
-        let index = rng.gen_range(0..valid_species.len());
-        pokemon.set_species(valid_species[index]);
+        pokemon.set_species(pool.pick(pokemon.species(), rng));
     }
 }
 

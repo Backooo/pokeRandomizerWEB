@@ -4,6 +4,7 @@ import { ScanlineOverlay } from "./components/ScanlineOverlay";
 import { UploadZone } from "./components/UploadZone";
 import { RomBadge } from "./components/RomBadge";
 import { SeedControl } from "./components/SeedControl";
+import { DownloadControl } from "./components/DownloadControl";
 import { OptionsPanel } from "./components/OptionsPanel";
 import { SupportedGames } from "./components/SupportedGames";
 import { RandomizeButton } from "./components/RandomizeButton";
@@ -13,14 +14,24 @@ import { Footer } from "./components/Footer";
 import "./App.css";
 
 function App() {
-  const { state, loadFile, setSeed, shuffleSeed, setOptions, runRandomize, randomizeWithNewSeed, reset } =
-    useRandomizerApp();
+  const {
+    state,
+    loadFile,
+    setSeed,
+    shuffleSeed,
+    setOptions,
+    setRomCount,
+    loadSave,
+    runRandomize,
+    randomizeWithNewSeed,
+    reset,
+  } = useRandomizerApp();
 
   const hasFile = state.phase !== "idle";
   const isDone = state.phase === "done";
   const isBusy = state.phase === "reading" || state.phase === "randomizing";
   // rules like banLegendaries don't randomize anything on their own
-  const { banLegendaries: _rule, ...categories } = state.options;
+  const { banLegendaries: _ban, similarStrength: _strength, ...categories } = state.options;
   const nothingSelected = !Object.values(categories).some(Boolean);
 
   return (
@@ -58,6 +69,14 @@ function App() {
 
                 <SeedControl value={state.seed} onChange={setSeed} onShuffle={shuffleSeed} disabled={isBusy} />
 
+                <DownloadControl
+                  count={state.romCount}
+                  onCountChange={setRomCount}
+                  saveFileName={state.saveFileName}
+                  onSaveChange={(file) => void loadSave(file)}
+                  disabled={isBusy}
+                />
+
                 <RandomizeButton
                   onClick={() => void runRandomize()}
                   disabled={!state.romSupported || isBusy || nothingSelected}
@@ -69,7 +88,8 @@ function App() {
             {isDone && (
               <ResultPanel
                 romName={state.romName}
-                seed={state.seed}
+                seeds={state.resultSeeds ?? state.seed}
+                romCount={state.romCount}
                 downloadUrl={state.downloadUrl}
                 downloadFileName={state.downloadFileName}
                 onRandomizeAgain={randomizeWithNewSeed}

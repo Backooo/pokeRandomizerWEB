@@ -1,4 +1,4 @@
-import init, { Options, randomize_rom, rom_info } from "../pkg/core";
+import init, { Options, randomize_rom, randomize_rom_batch, rom_info } from "../pkg/core";
 
 const UNKNOWN_ROM_NAME = "Unknown ROM";
 
@@ -28,7 +28,21 @@ export interface RandomizeOptions {
   staticEncounters: boolean;
   trainers: boolean;
   banLegendaries: boolean;
+  similarStrength: boolean;
   rareCandies: boolean;
+}
+
+// the wasm side takes ownership of Options, so every call needs a fresh one
+function toWasmOptions(options: RandomizeOptions): Options {
+  const wasmOptions = new Options();
+  wasmOptions.randomize_wild_pokemon = options.wildPokemon;
+  wasmOptions.randomize_starter = options.starters;
+  wasmOptions.randomize_static_encounters = options.staticEncounters;
+  wasmOptions.randomize_trainer_battles = options.trainers;
+  wasmOptions.ban_legendaries = options.banLegendaries;
+  wasmOptions.similar_strength = options.similarStrength;
+  wasmOptions.rare_candies_in_pc = options.rareCandies;
+  return wasmOptions;
 }
 
 export async function randomizeRom(
@@ -37,13 +51,18 @@ export async function randomizeRom(
   options: RandomizeOptions,
 ): Promise<Uint8Array> {
   await ensureInit();
-  // randomize_rom takes ownership of the wasm-side Options, so build a fresh one per call
-  const wasmOptions = new Options();
-  wasmOptions.randomize_wild_pokemon = options.wildPokemon;
-  wasmOptions.randomize_starter = options.starters;
-  wasmOptions.randomize_static_encounters = options.staticEncounters;
-  wasmOptions.randomize_trainer_battles = options.trainers;
-  wasmOptions.ban_legendaries = options.banLegendaries;
-  wasmOptions.rare_candies_in_pc = options.rareCandies;
-  return randomize_rom(bytes, seed, wasmOptions);
+  return randomize_rom(bytes, seed, toWasmOptions(options));
+}
+
+/** A ZIP with `count` ROMs (seeds `firstSeed`, `firstSeed + 1`, …), each with a copy of `save` if given. */
+export async function randomizeBatch(
+  bytes: Uint8Array,
+  firstSeed: bigint,
+  count: number,
+  options: RandomizeOptions,
+  baseName: string,
+  save: Uint8Array | null,
+): Promise<Uint8Array> {
+  await ensureInit();
+  return randomize_rom_batch(bytes, firstSeed, count, toWasmOptions(options), baseName, save ?? undefined);
 }

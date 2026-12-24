@@ -1,9 +1,14 @@
 use rand::rngs::StdRng;
 use crate::gen3::HasSpecies;
 use crate::gen3::constants::START_ADDRESS;
+use crate::gen3::species_pool::SpeciesPool;
 use crate::gen3::{set_random, write_u16};
 
 impl HasSpecies for WildPokemon {
+    fn species(&self) -> u16 {
+        self.species
+    }
+
     fn set_species(&mut self, species: u16) {
         self.species = species;
     }
@@ -107,11 +112,11 @@ fn read_encounter(rom: &[u8], offset: Option<u32>, count: usize) -> Option<(usiz
     Some((wild_offset, slots))
 }
 
-pub fn randomize_all_encounters(rom: &mut Vec<u8>, table_offset: usize, valid_species: &[u16], rng: &mut StdRng) {
+pub fn randomize_all_encounters(rom: &mut Vec<u8>, table_offset: usize, pool: &SpeciesPool, rng: &mut StdRng) {
     for header in read_all_headers(rom, table_offset) {
         for (info_offset, count) in header.encounter_types() {
             if let Some((slots_offset, mut slots)) = read_encounter(rom, info_offset, count) {
-                set_random(&mut slots, valid_species, rng);
+                set_random(&mut slots, pool, rng);
                 write_species(rom, slots_offset, &slots);
             }
         }
@@ -168,10 +173,10 @@ mod tests {
     #[ignore = "requires a local Emerald (U) ROM file that is not checked into the repo"]
     fn test_random_encounters() {
         let rom = crate::read_test_rom(crate::EMERALD_U);
-        let valid_species = crate::gen3::read_valid_species(&rom, 0x31DC82, 411, false);
+        let pool = SpeciesPool::uniform(crate::gen3::read_valid_species(&rom, 0x31DC82, 411, false));
         let randomize = |seed| {
             let mut out = rom.clone();
-            randomize_all_encounters(&mut out, 0x552D48, &valid_species, &mut StdRng::seed_from_u64(seed));
+            randomize_all_encounters(&mut out, 0x552D48, &pool, &mut StdRng::seed_from_u64(seed));
             out
         };
 
@@ -188,7 +193,7 @@ mod tests {
         let valid_species = crate::gen3::read_valid_species(&original, 0x31DC82, 411, false);
         let mut rng = StdRng::seed_from_u64(1);
 
-        randomize_all_encounters(&mut randomized, 0x552D48, &valid_species, &mut rng);
+        randomize_all_encounters(&mut randomized, 0x552D48, &SpeciesPool::uniform(valid_species.clone()), &mut rng);
 
         let original_headers = read_all_headers(&original, 0x552D48);
         let randomized_headers = read_all_headers(&randomized, 0x552D48);
@@ -296,9 +301,9 @@ mod tests {
             WildPokemon { min_level: 5, max_level: 10, species: 1 },
             WildPokemon { min_level: 20, max_level: 25, species: 2 },
         ];
-        let valid_species: Vec<u16> = (1..387).collect();
+        let pool = SpeciesPool::uniform((1..387).collect());
         let mut rng = StdRng::seed_from_u64(1);
-        set_random(&mut slots, &valid_species, &mut rng);
+        set_random(&mut slots, &pool, &mut rng);
 
         assert_eq!(slots[0].min_level, 5);
         assert_eq!(slots[0].max_level, 10);

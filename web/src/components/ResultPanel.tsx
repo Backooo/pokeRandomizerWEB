@@ -4,7 +4,8 @@ import "./ResultPanel.css";
 
 interface ResultPanelProps {
   romName: string | null;
-  seed: string;
+  seeds: string;
+  romCount: number;
   downloadUrl: string | null;
   downloadFileName: string | null;
   onRandomizeAgain: () => void | Promise<void>;
@@ -13,7 +14,8 @@ interface ResultPanelProps {
 
 export function ResultPanel({
   romName,
-  seed,
+  seeds,
+  romCount,
   downloadUrl,
   downloadFileName,
   onRandomizeAgain,
@@ -37,9 +39,9 @@ export function ResultPanel({
       <div className="result__icon">
         <SparkleIcon aria-hidden="true" />
       </div>
-      <p className="result__title">Your ROM is ready</p>
+      <p className="result__title">{romCount > 1 ? `Your ${romCount} ROMs are ready` : "Your ROM is ready"}</p>
       <p className="result__subtitle">
-        {romName} · seed <span className="result__seed">{seed}</span>
+        {romName} · {romCount > 1 ? "seeds" : "seed"} <span className="result__seed">{seeds}</span>
       </p>
 
       <a

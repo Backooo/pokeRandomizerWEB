@@ -1,5 +1,6 @@
-use rand::{Rng, rngs::StdRng};
-use crate::gen3::write_u16;
+use rand::rngs::StdRng;
+use crate::gen3::species_pool::SpeciesPool;
+use crate::gen3::{read_u16, write_u16};
 
 pub struct StaticEncounter {
     #[allow(dead_code)] // shown in the spoiler log later
@@ -7,16 +8,17 @@ pub struct StaticEncounter {
     pub species_offsets: Vec<usize>,
 }
 
-pub fn randomize_static_encounter(rom : &mut Vec<u8>, encounter: &StaticEncounter, valid_species: &[u16], rng: &mut StdRng) {
-    let species = valid_species[rng.gen_range(0..valid_species.len())];
+pub fn randomize_static_encounter(rom : &mut Vec<u8>, encounter: &StaticEncounter, pool: &SpeciesPool, rng: &mut StdRng) {
+    let original = encounter.species_offsets.first().map_or(0, |&offset| read_u16(rom, offset));
+    let species = pool.pick(original, rng);
     for &offset in &encounter.species_offsets {
         write_u16(rom, offset, species);
     }
 }
 
-pub fn randomize_static_encounters(rom : &mut Vec<u8>, encounters: &[StaticEncounter], valid_species: &[u16], rng: &mut StdRng) {
+pub fn randomize_static_encounters(rom : &mut Vec<u8>, encounters: &[StaticEncounter], pool: &SpeciesPool, rng: &mut StdRng) {
     for encounter in encounters {
-        randomize_static_encounter(rom, encounter, valid_species, rng);
+        randomize_static_encounter(rom, encounter, pool, rng);
     }
 }
 
@@ -29,8 +31,8 @@ mod tests {
         u16::from_le_bytes([rom[offset], rom[offset + 1]])
     }
 
-    fn all_species() -> Vec<u16> {
-        (1..387).collect()
+    fn all_species() -> SpeciesPool {
+        SpeciesPool::uniform((1..387).collect())
     }
 
     #[test]
@@ -63,7 +65,7 @@ mod tests {
         let encounter = StaticEncounter { name: "Test".to_string(), species_offsets: vec![0] };
         let mut rom = vec![0u8; 4];
         let mut rng = StdRng::seed_from_u64(2);
-        let valid_species = vec![42u16, 99u16];
+        let valid_species = SpeciesPool::uniform(vec![42, 99]);
 
         randomize_static_encounter(&mut rom, &encounter, &valid_species, &mut rng);
 

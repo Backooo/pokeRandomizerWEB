@@ -28,7 +28,8 @@ is no server. An open-source release is planned.
   **Nuzlocke-specific tooling** (see section 7).
 - **Platforms:** GBA and DS games (Gen 3–5) first. GBC (Gen 1–2) comes last, but belongs in
   the finished product. 3DS (Gen 6–7) is undecided.
-- **Current ROM scope:** Gen 1 and 2 (all 20 + 24 sections of `gen1/gen2_offsets.ini`),
+- **Current ROM scope:** Gen 1 and 2 (20 + 22 sections of `gen1/gen2_offsets.ini`; Korean
+  Gold/Silver are placeholders in UPR-FVX that inherit Gold (U)'s offsets, so they aren't detected),
   Gen 3 (all 45 official releases), Gen 4 (all 42 sections of
   `gen4_offsets.ini`: Diamond, Pearl, Platinum, HeartGold, SoulSilver) and Gen 5 (all 28 of
   `gen5_offsets.ini`: Black, White, Black 2, White 2). Gen 4 and 5 are built from UPR-FVX's
@@ -53,18 +54,27 @@ core/                           Rust crate (cdylib + rlib): wasm-bindgen, crc32f
   src/lib.rs                    WASM boundary: Options, randomize_rom, randomize_rom_batch,
                                 rom_info; test ROM helper
   src/tables.rs                 encounter tables as species-field positions; every generation's
-                                wild randomizer (randomize_tables, also unique wild Pokémon)
+                                wild randomizer (randomize_tables, also unique wild Pokémon);
+                                Area<P>: a table plus label, levels and rates for the spoiler log
+  src/ips.rs                    IPS applier (UPR-FVX's roamer patches); checks every record first
+  patches/roamers/*.ips         UPR-FVX roamer patches (FRLG U 1.0/1.1, Platinum, HGSS)
   src/species_pool.rs           SpeciesPool (uniform or similar strength), LEGENDARIES (Gen 1-5)
   src/bytes.rs                  read_u16/read_u32/write_u16, find_unique (pattern found once)
-  src/gbc/                      Gen 1 and 2 randomizers
+  src/gbc/                      Gen 1 and 2 randomizers; starter_text.rs (lab text, Gen 1 starter
+                                Pokédex patch), text.rs (character tables), spoiler_log.rs
   src/rom_registry/gbc.rs       GbcRomInfo from gen1/gen2_offsets.ini, header-based lookup
-  src/nds/                      DS ROMs: header CRC, FNT/FAT, NARC members, overlays, ARM9, BLZ;
-                                nds/pokemon.rs: Gen 4/5 species pool and scripted statics
-  src/gen4/                     Gen 4 randomizers (encounters.rs: DPPt/HGSS wild layouts)
-  src/gen5/                     Gen 5 randomizers
+  src/nds/                      DS ROMs: header CRC, FNT/FAT, NARC members (narc::rebuild),
+                                overlays, ARM9 (extend_arm9), BLZ, LZ10/LZ11 (lz.rs);
+                                pokemon.rs: Gen 4/5 species pool, scripted statics, trainer walk;
+                                text.rs: Gen 4/5 message decryption; spoiler_log.rs: the DS log
+  src/gen4/                     Gen 4 randomizers (encounters.rs: DPPt/HGSS wild layouts as
+                                labelled areas, roamers.rs, starter_scripts.rs: rival/tag
+                                battle checks and the DPPt selection screen, spoiler_log.rs)
+  src/gen5/                     Gen 5 randomizers (roamers.rs, spoiler_log.rs)
   src/rom_registry/gen4.rs      Gen4RomInfo from gen4_offsets.ini, lookup by game code + version
   src/rom_registry/gen5.rs      Gen5RomInfo from gen5_offsets.ini, same lookup
-  src/rom_registry/mod.rs       shared: DsStatic, DS File<> parsing, friendly_name (GBC, DS)
+  src/rom_registry/mod.rs       shared: DsStatic, DsRoamer, DsText, DS File<> parsing,
+                                ini_number (strips // comments), friendly_name (GBC, DS)
   src/zip.rs                    ZipWriter (stored entries, handed out piece by piece)
   src/bps.rs                    BPS patch writer (SourceRead/TargetRead only)
   src/ini/mod.rs                split_section, parse_field, parse_hex_u32
@@ -79,11 +89,14 @@ core/                           Rust crate (cdylib + rlib): wasm-bindgen, crc32f
   src/gen3/trainer_battles.rs   trainer table + Mossdeep Steven
   src/gen3/item_generator.rs    give_rare_candies (new-game PC item)
   src/gen3/obedience.rs         patch_mew_deoxys_obedience
+  src/gen3/roamers.rs           Latios/Latias (RSE) and the beasts (FRLG)
   src/gen3/text.rs              Gen 3 text decoder (Western and Japanese, from pret charmap.txt)
   src/gen3/spoiler_log.rs       spoiler_log: starters, wild Pokémon per map, statics, trainers
   src/gen3/save.rs              Gen 3 .sav: sections, checksums, money, box fainted Pokémon
 web/                            Vite + React + TypeScript frontend, imports web/src/pkg
-romentries/gen1..7_offsets.ini  offset data from UPR-FVX (license: section 8); only gen3 is used
+romentries/gen1..7_offsets.ini  offset data from UPR-FVX (license: section 8); gen1 to gen5 are used
+romentries/texttables/          UPR-FVX character tables: Game Boy (gameboy_jpn + ExtraTableFile),
+                                Generation4/5.tbl
 roms/                           local only, gitignored
 ```
 
@@ -111,9 +124,9 @@ Public WASM API:
 - `Options` fields: `randomize_wild_pokemon`, `randomize_starter`,
   `randomize_static_encounters`, `randomize_trainer_battles`, `ban_legendaries`,
   `similar_strength`, `unique_wild_pokemon`, `legendaries_stay_legendary`,
-  `rare_candies_in_pc`, `bps_patches` (`RomBatch` stores `<name>.bps` instead of the ROM),
-  `spoiler_log` (only `RomBatch` adds the log, as
-  `<rom name>.txt` right after its ROM). Defaults in `Options::new()` are mirrored by
+  `rare_candies_in_pc` (Gen 3: 999, Gen 1: 99; Gen 2/4/5 have none yet), `bps_patches`
+  (`RomBatch` stores `<name>.bps` instead of the ROM), `spoiler_log` (every generation; only
+  `RomBatch` adds the log, as `<rom name>.txt` right after its ROM). Defaults in `Options::new()` are mirrored by
   `ALL_OPTIONS` in `web/src/hooks/useRandomizerApp.ts`; `web/src/lib/wasm.ts` maps the
   camelCase fields.
 - `rom_info(&[u8]) -> String` (display name or `"Unknown ROM"`).
@@ -128,8 +141,10 @@ Public WASM API:
 `read_valid_species()` → `SpeciesPool` (with base stat totals if `similar_strength`).
 `randomize` (once per ROM): create **one** `StdRng::seed_from_u64(seed)` → pass the same
 `&mut rng` through every enabled randomizer in this order: wild encounters, starters, static
-encounters, trainers (then Mossdeep Steven) → fixed patches (Mew/Deoxys obedience when wild,
-starters or statics are on; Rare Candies) → return the ROM.
+encounters, trainers (then Mossdeep Steven) → roamers and Gen 2 Game Corner prizes (both under
+the statics option, appended last so older categories keep their seeds) → fixed patches
+(Mew/Deoxys obedience when wild, starters or statics are on; Rare Candies) → return the ROM.
+Gen 1/2/4/5 follow the same order in their own `randomize`.
 
 - Never re-seed per category or per map: that would give every map the same random pattern.
 - Same seed + same options must always produce the same ROM.
@@ -140,7 +155,11 @@ starters or statics are on; Rare Candies) → return the ROM.
   filter, then similar strength; when a filter leaves nothing, it is dropped. With none of
   these options on, the draw is exactly the old `species[rng.gen_range(0..len)]` (tested).
 - `known_seeds_keep_their_output` pins the Emerald (U) output hash for four seeds, the last
-  with unique wild Pokémon, similar strength and legendary swaps on. A pure refactor must keep it; an intended change updates it in the same commit.
+  with unique wild Pokémon, similar strength and legendary swaps on. A pure refactor must keep it;
+  an intended change updates it in the same commit (the Gen 3 roamers did, 2026-12-24).
+- Patches that change data the game needs return `Err` when the bytes aren't what the ini or
+  the pattern promises. Cosmetic patches (starter texts, the Gen 1 starter Pokédex, selection
+  screens) skip silently instead: a wrong name is only cosmetic, a wrong write is a bug.
 - Unique wild Pokémon goes table by table, grass of every map first, then surfing, Rock Smash
   and fishing; inside one table each original species keeps one replacement, so the vanilla
   slot rates carry over. When the pool is used up, a new round starts.
@@ -180,8 +199,14 @@ starters or statics are on; Rare Candies) → return the ROM.
   RomInfo tells the two apart via the ini's `Type=FRLG` (`is_frlg`).
 - **Static encounters:** one logical encounter has several species offsets (Rayquaza has 9;
   it appears in multiple scripted scenes). Draw once per encounter, write the same value at
-  *all* offsets. Roaming Pokémon (`RoamingPokemon{}` in the ini) are not covered. The
-  Emerald (U) list has 25 `StaticPokemon{}` lines.
+  *all* offsets. The Emerald (U) list has 25 `StaticPokemon{}` lines.
+- **Roamers (`gen3/roamers.rs`, UPR-FVX):** `RoamingPokemon{}` gives code offsets (a `u32`
+  constant each) and script offsets (`u16`). Sapphire needs no patch; Ruby computes Latios as
+  `0xCC << 1` in two functions (`FindMapsWithMon`, `CreateInitialRoamerMon`), Emerald in one,
+  and both get a pc-relative constant instead (UPR `applyRubyRoamerPatch` /
+  `applyEmeraldRoamerPatch`). Emerald's Southern Island statics (`StaticSouthernIslandOffsets`)
+  take the roamer's species. FRLG use UPR's IPS files, which exist for the US 1.0/1.1 ROMs only;
+  the other FRLG versions keep their beasts.
 - **Trainers:** Emerald (U) `TrainerData=0x310030`, `TrainerEntrySize=40`, `TrainerCount=0x357`.
   Per entry: byte 0 is `poke_data_type`; `num_pokemon` at `entry_size - 8`; team pointer (u32,
   subtract the ROM base) at `entry_size - 4`. Entries are 40 bytes, but **32 in the Japanese
@@ -241,7 +266,12 @@ starters or statics are on; Rare Candies) → return the ROM.
   `quantity u16` slots ending with `{0, 0}`. Vanilla is Potion (13) × 1. A PC slot holds
   up to 999. Checked on Emerald (U) and Sapphire (U).
 - **ini sections:** most language/revision sections use `CopyFrom` (e.g. `Ruby (E)` →
-  `Ruby (U)`); `resolve_section_content` fills missing keys from the parent chain.
+  `Ruby (U)`); `ini::resolve_copy_from` fills missing keys from the parent chain. As in UPR,
+  list keys (`...{}`, `...[]`) are inherited only when the child sets their flag:
+  `StaticPokemon{}`/`RoamingPokemon{}` need `CopyStaticPokemon` (Gen 3; DS roamers need
+  `CopyRoamingPokemon`), `StarterText[]` needs `CopyStarterText`, and `IgnoreGameCornerStatics=1`
+  drops `StaticPokemonGameCorner{}`. Plain keys are always inherited. Copying every list (the
+  old behaviour) gave Korean Gold/Silver statics and the non-US FRLG the US roamer patch.
   `[Emerald (T-Eng)]` is a fan translation without its own `CRC32` and is skipped.
   Japanese sections have their own offset set, never derived from the U sections.
   Ruby/Sapphire have version-exclusive statics: copy what their sections actually list.
@@ -284,8 +314,28 @@ starters or statics are on; Rare Candies) → return the ROM.
   `TrainerPokemon` member i: entries of 6 bytes (+2 item, +8 moves, +2 outside DP); species low
   9 bits at `+4`, forme above; written as a `u16`, which clears the old forme. Member 0 is empty.
 - **Statics:** `StaticPokemon{}` / `StaticPokemonGameCorner{}` give `Species=[member:offset]` in
-  the `Scripts` NARC (u16 each) and optionally `Forme=[...]` (u8, reset to 0). `RoamingPokemon{}`
-  (ARM9 offsets) are not covered, as in Gen 3.
+  the `Scripts` NARC (u16 each) and optionally `Forme=[...]` (u8, reset to 0); the line's
+  comment is the name the spoiler log shows.
+- **Roamers (`gen4/roamers.rs`):** DP compute Cresselia as `0x7A << 2`; the patch writes a
+  pc-relative constant (`RoamingPokemonFunctionStartOffset`). Platinum and HGSS apply UPR's IPS
+  (`NewRoamerSubroutineTweak`) into an ARM9 grown by `Arm9PatchExtensionSize +
+  Arm9RepointExtensionSize` after `TCMCopyingPrefix` (`extend_arm9`, UPR `extendARM9`); the
+  patch expects exactly that layout. Platinum inherits DP's function key, so the ROM kind decides.
+  Gender bytes in the scripts follow the new species (always-female species: 1).
+- **Rival and tag battles (`gen4/starter_scripts.rs`, UPR `setStarters`):** the rival's team
+  is chosen by script compares against the original starters (DPPt: magic, jump to a trainer
+  battle `0xE5`/`0x28F`, Platinum also `0x125`; HGSS: magic, then a second compare after the
+  jump); DPPt tag partners compare the same way. The DPPt selection screen derives species from
+  the ball index; UPR's code change makes room for add/sub instructions that give the new ones.
+- **Text (`nds/text.rs`):** message files in the `Text` NARC: u16 count and key; (offset,
+  length) pairs XORed with `(key * 0x2FD) * (i + 1)`; characters XORed with a key starting at
+  `0x91BD3 * (i + 1)` that steps by `0x493D`. `0xF100` starts 9-bit compressed text, `0xFFFE`
+  a placeholder, `0xFFFF` ends. Spoiler log names: `PokemonNamesTextOffset`,
+  `TrainerNamesTextOffset` (index = trainer), `TrainerClassesTextOffset`, `MapNamesTextOffset`;
+  map headers in the ARM9 at `MapTableARM9Offset`, 24 bytes each (count from `MapTableFile`
+  size / 16): name index at 18, wild set `u16` at 14 (DPPt) or byte 0 (HGSS).
+- **Not done:** the starter screen text and the rivals' lines (need text writing), Rare
+  Candies, save tools. Checked on synthetic ROM images only.
 
 ## 5c. Gen 5 knowledge (from UPR-FVX `Gen5RomHandler`; unverified on ROMs)
 
@@ -308,6 +358,16 @@ starters or statics are on; Rare Candies) → return the ROM.
   +8 moves. B2W2 `DriftveilPokemon` (PWT): member 1.. has the species at 0.
 - **Statics:** `StaticPokemon{}` and `StaticPokemonFakeBall{}` species (u16) in `Scripts`;
   `Forme=[...]` reset to 0.
+- **Roamers (`gen5/roamers.rs`, Black/White):** Thundurus and Tornadus are constants in overlay
+  `RoamerOvlNumber`; UPR's change at `GetRoamerFlagOffsetStartOffset` gives Thundurus its own.
+- **Selection screen:** the `StarterGraphics` NARC keeps each starter's palette (member `2i`)
+  and uncompressed front sprite (`12 + i`), copied from `PokemonGraphics` (20 members per
+  species: sprite at 0, LZ10/LZ11 compressed, palette at 18); the NARC is rebuilt.
+- **Text:** `TextStrings` NARC; section offsets from 12, (u32 offset, u16 length, u16) per entry;
+  the key is the last character XOR `0xFFFF` and rotates right by 3 going backwards. Map headers
+  are member 0 of `MapTableFile`, 48 bytes each: name index at 26, wild set at 20 (BW `u16`,
+  B2W2 byte). UPR's Pokédex-given script change for new starters is left out (undocumented
+  inserted commands in a script that blocks the game's start if wrong).
 
 ## 5d. Gen 1 and 2 knowledge (from UPR-FVX `Gen1/Gen2RomHandler`; unverified on ROMs)
 
@@ -337,10 +397,25 @@ starters or statics are on; Rare Candies) → return the ROM.
 - **Trainers:** per-class pointers (`TrainerDataClassCounts` trainers each, back to back).
   Gen 1: level then species list, or `0xFF` then (level, species); ends with `0`. Gen 2: name
   ended by `0x50`, kind (2 items, 1 moves), (level, species, [item], [4 moves]) ended by `0xFF`.
-- **Statics:** species bytes at every `StaticPokemon{}` offset. Not touched: Gen 2 Game
-  Corner prizes (the prize menu shows the name from the ROM), Crystal's Odd Egg (needs
-  movesets), Gen 1's ghost Marowak. Gen 2 statics clear the three always-flee lists at
+- **Statics:** species bytes at every `StaticPokemon{}` offset. Not touched: Crystal's Odd Egg
+  (needs movesets), Gen 1's ghost Marowak. Gen 2 statics clear the three always-flee lists at
   `FleeingDataOffset` (`+0`, `+0xE`, `+0x17`), as UPR does.
+- **Gen 2 Game Corner:** `StaticPokemonGameCorner{}` species offsets, the last one is the prize
+  menu's name (`GameCornerPokemonNameLength` bytes, padded with spaces `0x7F`); drawn after the
+  trainers. Sections with their own statics list no prizes.
+- **Starter text and Pokédex (`gbc/starter_text.rs`):** `StarterTextOffsets` when
+  `CanChangeStarterText=1`: Gen 1 keeps "So! You want" and writes `LINE` + name + `?` + `DONE`;
+  Gen 2 writes name + `?` + `DONE` after the line break. Gen 1 `PatchPokedex` adds routines that
+  mark the new starters owned while Oak's lab shows the Pokédex (UPR's on/off routines).
+  Yellow is skipped. Charset: `0x4F` line, `0x50` terminator, `0x57` done, `0x7F` space.
+- **Rare Candies (Gen 1):** `PCPotionOffset` is the item byte of `ld a, POTION; ld [..], a;
+  ld a, 1`; it becomes Rare Candy `0x28` × 99, only if those opcodes are there.
+- **Spoiler log names:** UPR's character tables (`gameboy_jpn` plus the section's
+  `ExtraTableFile`); species at `PokemonNamesOffset` (fixed `PokemonNamesLength`, Gen 1 in
+  internal index order); Gen 1 maps: `MapNameTableOffset`, 0x25 outside maps (3 bytes, pointer
+  at +1), then ranges (end map, ?, pointer) ended by `0xFF`; Gen 2: `MapHeaders` → 9-byte
+  headers, landmark at +5 → `LandmarkTableOffset` (pointer at `4 * id + 2`); trainer classes are
+  terminator-separated strings (Gen 1: last `TrainerClassNamesOffsets` entry).
 - The global checksum at `0x14E` stays as it was, like in UPR. Recomputing it made a
   randomized French Red detect as English Red, which would write the wrong offsets on a second
   run; real hardware ignores it.
@@ -362,12 +437,17 @@ Done:
   ZIP, optionally with a copy of a start save per ROM (made before the starter choice, so
   "Continue" starts the next run).
 - Mew and Deoxys obey in Emerald/FRLG when they can come from randomization.
-- Gen 1/2: wild encounters (incl. fishing, Gen 2 headbutt and Bug Contest), starters,
-  statics, trainers; all rules; batch, BPS, start save.
+- Roamers in every generation that has them (Gen 3 RSE and US FRLG, Gen 4, Black/White).
+- Spoiler logs for every generation.
+- Gen 1/2: wild encounters (incl. fishing, Gen 2 headbutt and Bug Contest), starters (lab
+  text, Gen 1 starter Pokédex), statics, Gen 2 Game Corner prizes, trainers; Gen 1 Rare Candies;
+  all rules; batch, BPS, start save.
 - Gen 4: wild encounters (incl. HGSS headbutt/Bug Contest, DPPt honey trees/Trophy
-  Garden/Great Marsh/Feebas), starters, statics, trainers; all rules; batch, BPS, start save.
-- Gen 5: wild encounters (all seasons, B2W2 Hidden Hollows), starters (+ cries), statics (incl.
-  fake-ball items), trainers (+ B2W2 PWT Driftveil teams); all rules; batch, BPS, start save.
+  Garden/Great Marsh/Feebas), starters (rival and tag battle checks, DPPt selection screen),
+  statics, trainers, roamers; all rules; batch, BPS, start save.
+- Gen 5: wild encounters (all seasons, B2W2 Hidden Hollows), starters (+ cries and selection
+  screen sprites), statics (incl. fake-ball items), trainers (+ B2W2 PWT Driftveil teams),
+  Black/White roamers; all rules; batch, BPS, start save.
 - Frontend: upload, ROM detection, options, seed, download.
 - Tests: unit tests on synthetic byte buffers, plus `#[ignore]` tests against Emerald (U),
   including `randomize_rom` itself (same seed → same ROM, everything off → ROM unchanged).
@@ -395,17 +475,15 @@ A feature is only done when it works on every supported version, or the gap is l
    - stretch: skip the intro and pre-fill name/gender. The start save already covers every run
      after the first; a real patch changes control flow (Birch's speech is C code, the starter
      choice a Route 101 script), so it needs research and in-emulator testing per version.
-3. **Gen 4 gaps:** test on real ROMs first. Missing: spoiler log (needs Gen 4 text
-   decryption), 999 Rare Candies, save tools, starter sprites on the DPPt selection screen and
-   the rivals' starters (UPR patches both), roamers. Event Pokémon: per Bulbapedia ("Fateful encounter",
-   "Obedience") Gen 4 has no Mew/Deoxys-style disobedience, the flag only gates events (e.g.
-   Shaymin's Flower Paradise); UPR patches nothing either. Not checked in-game.
-4. **Gen 5 gaps:** test on real ROMs first. Missing like Gen 4: spoiler log (Gen 5 text
-   encryption), Rare Candies, save tools, selection-screen sprites, roamers; B2W2 Habitat List
-   (UPR doesn't write it either).
-5. **Gen 1/2 gaps:** test on real ROMs first. Missing like the DS games: spoiler log, Rare
-   Candies, save tools; starter text ("So! You want CHARMANDER?") and the starter Pokédex
-   patch; Gen 2 Game Corner prizes and Crystal's Odd Egg stay vanilla.
+3. **Gen 4 gaps:** test on real ROMs first. Missing: Rare Candies, save tools, the starter
+   screen text and the rivals' lines (need DS text writing: encrypt, rebuild the text NARC).
+   Event Pokémon: per Bulbapedia ("Fateful encounter", "Obedience") Gen 4 has no
+   Mew/Deoxys-style disobedience, the flag only gates events (e.g. Shaymin's Flower Paradise);
+   UPR patches nothing either. Not checked in-game.
+4. **Gen 5 gaps:** test on real ROMs first. Missing like Gen 4: Rare Candies, save tools,
+   starter text; B2W2 Habitat List (UPR doesn't write it either).
+5. **Gen 1/2 gaps:** test on real ROMs first. Missing: Gen 2 Rare Candies, save tools;
+   Crystal's Odd Egg stays vanilla.
 
 Manual verification trick: in mGBA's memory viewer, a file offset `X` appears at address
 `0x08000000 + X`; the words are shown byte-reversed (little-endian).

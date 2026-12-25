@@ -5,7 +5,7 @@
 
 use crate::bytes::{read_u16, read_u32, write_u16};
 use crate::nds::NdsRom;
-use crate::nds::text::{Encryption, Messages, read_messages, replace_all, write_messages};
+use crate::nds::text::{Messages, read_messages, replace_all, write_messages};
 use crate::rom_registry::gen4::{Gen4Kind, Gen4RomInfo};
 
 const TURTWIG: u16 = 387;
@@ -95,20 +95,21 @@ pub fn patch_rival_scripts(nds: &mut NdsRom, info: &Gen4RomInfo, starters: [u16;
 
 /// The DPPt selection screen loads each starter's graphics from `0x200 + 4 * (i + 1)` through a
 /// pointer; UPR-FVX moves that pointer's base so two `add`/`sub` instructions per starter fit,
-/// which turn `4 * (i + 1)` into the new species. Cosmetic, so a ROM without the code stays alone.
-pub fn patch_starter_graphics(overlay: &mut [u8], info: &Gen4RomInfo, starters: [u16; 3]) {
+/// which turn `4 * (i + 1)` into the new species. Cosmetic, so a ROM without the code stays alone;
+/// returns whether it was patched.
+pub fn patch_starter_graphics(overlay: &mut [u8], info: &Gen4RomInfo, starters: [u16; 3]) -> bool {
     if info.kind == Gen4Kind::HeartGoldSoulSilver {
-        return;
+        return false;
     }
     let Some(mut at) = crate::bytes::find_unique(overlay, &info.starter_graphics_prefix).map(|o| o + info.starter_graphics_prefix.len()) else {
-        return;
+        return false;
     };
     const ADD_R5_R5_R0: u16 = 0x182D;
     const LDR_R0_R5: u16 = 0x6828;
     const ADD_R0: u16 = 0x3200;
     const SUB_INSTEAD: u16 = 0x0800;
     if at + 0x20 + 3 * 0xE + 1 > overlay.len() {
-        return;
+        return false;
     }
     // a ROM randomized before keeps its moved instructions; only the adds change
     if read_u16(overlay, at) != ADD_R5_R5_R0 {
@@ -158,6 +159,7 @@ pub fn patch_starter_graphics(overlay: &mut [u8], info: &Gen4RomInfo, starters: 
     if let Some(inner) = crate::bytes::find_unique(overlay, &info.starter_graphics_prefix_inner) {
         overlay[inner + info.starter_graphics_prefix_inner.len() + 1] = 0x68;
     }
+    true
 }
 
 /// The selection screen's text names starter i in string i + 1 (HGSS also in i + 4, UPR's
@@ -167,7 +169,7 @@ pub fn patch_starter_graphics(overlay: &mut [u8], info: &Gen4RomInfo, starters: 
 pub fn rename_starters_in_text(nds: &mut NdsRom, info: &Gen4RomInfo, old: [u16; 3], new: [u16; 3]) -> Option<()> {
     let text = info.text.as_ref()?;
     let path = info.file("Text").ok()?;
-    let read = |index| read_messages(nds.view(), path, index, Encryption::Gen4);
+    let read = |index| read_messages(nds.view(), path, index);
     let names = read(text.pokemon_names)?;
     let hgss = info.kind == Gen4Kind::HeartGoldSoulSilver;
     let categories = if hgss { None } else { Some(read(text.pokedex_categories?)?) };
@@ -188,7 +190,31 @@ pub fn rename_starters_in_text(nds: &mut NdsRom, info: &Gen4RomInfo, old: [u16; 
         }
     }
     changed.then_some(())?;
-    write_messages(nds, path, index, &screen, Encryption::Gen4)
+    write_messages(nds, path, index, &screen)
+}
+
+#[cfg(test)]
+mod real_rom_tests {
+    use super::*;
+    use crate::nds::NdsView;
+    use crate::rom_registry::gen4::lookup_rom;
+
+    #[test]
+    #[ignore = "requires the local Diamond, Pearl, Platinum, HeartGold and SoulSilver (U) ROMs"]
+    fn the_selection_screen_code_and_text_fit_the_real_roms() {
+        for file in crate::test_roms::GEN4 {
+            let mut nds = NdsRom::new(crate::read_test_rom(file)).unwrap();
+            let view = NdsView { bytes: &nds.bytes };
+            let info = lookup_rom(&view.game_code(), view.version()).unwrap();
+            let hgss = info.kind == Gen4Kind::HeartGoldSoulSilver;
+            let old = if hgss { [152, 155, 158] } else { [387, 390, 393] };
+            assert!(rename_starters_in_text(&mut nds, info, old, [25, 1, 4]).is_some(), "{file}: text");
+            if !hgss {
+                let mut overlay = nds.view().overlay(info.starter_overlay).unwrap();
+                assert!(patch_starter_graphics(&mut overlay, info, [25, 1, 4]), "{file}: selection screen");
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -308,3 +334,4 @@ mod tests {
         assert_eq!(overlay, before, "patching again only rewrites the same adds");
     }
 }
+

@@ -33,8 +33,6 @@ pub struct DsText {
     /// Gen 4: the starter selection screen and the Pokédex categories (DPPt names them there).
     pub starter_screen: Option<usize>,
     pub pokedex_categories: Option<usize>,
-    /// Gen 5: the story text where the starters are chosen.
-    pub starter_location: Option<usize>,
 }
 
 fn ds_text(content: &str) -> Option<DsText> {
@@ -45,7 +43,6 @@ fn ds_text(content: &str) -> Option<DsText> {
         map_names: ini_number(content, "MapNamesTextOffset")?,
         starter_screen: ini_number(content, "StarterScreenTextOffset"),
         pokedex_categories: ini_number(content, "PokedexSpeciesTextOffset"),
-        starter_location: ini_number(content, "StarterLocationTextOffset"),
     })
 }
 

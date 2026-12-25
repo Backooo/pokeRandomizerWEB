@@ -41,6 +41,33 @@ use crate::gen3::{
 const ROM_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../roms/");
 #[cfg(test)]
 const EMERALD_U: &str = "Pokemon - Emerald Version (USA, Europe).gba";
+/// The No-Intro names of the other local test ROMs.
+#[cfg(test)]
+mod test_roms {
+    pub const RUBY_U: &str = "Pokemon - Ruby Version (USA).gba";
+    pub const FIRERED_U: &str = "Pokemon - FireRed Version (USA).gba";
+    pub const LEAFGREEN_U: &str = "Pokemon - LeafGreen Version (USA).gba";
+    pub const GAME_BOY: [&str; 5] = [
+        "Pokemon - Red Version (USA, Europe) (SGB Enhanced).gb",
+        "Pokemon - Blue Version (USA, Europe) (SGB Enhanced).gb",
+        "Pokemon - Gold Version (USA, Europe) (SGB Enhanced) (GB Compatible).gbc",
+        "Pokemon - Silver Version (USA, Europe) (SGB Enhanced) (GB Compatible).gbc",
+        "Pokemon - Crystal Version (USA).gbc",
+    ];
+    pub const GEN4: [&str; 5] = [
+        "Pokemon - Diamond Version (USA) (Rev 5).nds",
+        "Pokemon - Pearl Version (USA) (Rev 5).nds",
+        "Pokemon - Platinum Version (USA).nds",
+        "Pokemon - HeartGold Version (USA).nds",
+        "Pokemon - SoulSilver Version (USA).nds",
+    ];
+    pub const GEN5: [&str; 4] = [
+        "Pokemon - Black Version (USA, Europe) (NDSi Enhanced).nds",
+        "Pokemon - White Version (USA, Europe) (NDSi Enhanced).nds",
+        "Pokemon - Black Version 2 (USA, Europe) (NDSi Enhanced).nds",
+        "Pokemon - White Version 2 (USA, Europe) (NDSi Enhanced).nds",
+    ];
+}
 
 /// Reads a ROM from the local, gitignored `roms/` folder, for `#[ignore]` tests only.
 #[cfg(test)]
@@ -149,6 +176,15 @@ impl Game {
             Game::Gen5(info) => &info.name,
         }
     }
+
+    fn spoiler_log(&self, rom: &[u8], title: &str) -> String {
+        match *self {
+            Game::Gen3(info) => spoiler_log(rom, info, title),
+            Game::Gbc(info) => gbc::spoiler_log::spoiler_log(rom, info, title),
+            Game::Gen4(info) => gen4::spoiler_log::spoiler_log(rom, info, title),
+            Game::Gen5(info) => gen5::spoiler_log::spoiler_log(rom, info, title),
+        }
+    }
 }
 
 #[wasm_bindgen]
@@ -158,8 +194,8 @@ pub fn rom_info(input: &[u8]) -> String {
 
 #[wasm_bindgen]
 pub fn randomize_rom(rom: Vec<u8>, seed: u64, options: Options) -> Result<Vec<u8>, JsValue> {
-    let (game, pool) = prepare(&rom, &options)?;
-    randomize(rom, seed, &options, game, &pool)
+    let (game, pool) = prepare(&rom, &options).map_err(|e| JsValue::from_str(&e))?;
+    randomize(rom, seed, &options, game, &pool).map_err(|e| JsValue::from_str(&e))
 }
 
 /// A multi-ROM download, built as a ZIP piece by piece: the page appends every piece to a Blob,
@@ -177,7 +213,7 @@ pub struct RomBatch {
 impl RomBatch {
     #[wasm_bindgen(constructor)]
     pub fn new(rom: Vec<u8>, options: Options) -> Result<RomBatch, JsValue> {
-        let (game, pool) = prepare(&rom, &options)?;
+        let (game, pool) = prepare(&rom, &options).map_err(|e| JsValue::from_str(&e))?;
         Ok(RomBatch { rom, game, pool, options, zip: ZipWriter::new() })
     }
 
@@ -185,7 +221,7 @@ impl RomBatch {
     /// to `randomize_rom` with the same seed and options. With `bps_patches` it is a `.bps`
     /// patch instead; with `spoiler_log` the piece also holds the log (`.txt`).
     pub fn add_rom(&mut self, name: &str, seed: u64) -> Result<Vec<u8>, JsValue> {
-        let rom = randomize(self.rom.clone(), seed, &self.options, self.game, &self.pool)?;
+        let rom = randomize(self.rom.clone(), seed, &self.options, self.game, &self.pool).map_err(|e| JsValue::from_str(&e))?;
         let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
         let mut piece = if self.options.bps_patches {
             self.zip.add(&format!("{stem}.bps"), &bps::create(&self.rom, &rom))
@@ -195,12 +231,7 @@ impl RomBatch {
         .map_err(JsValue::from_str)?;
         if self.options.spoiler_log {
             let title = format!("{}, seed {}\nOptions: {}", self.game.name(), seed, self.options.summary());
-            let log = match self.game {
-                Game::Gen3(info) => spoiler_log(&rom, info, &title),
-                Game::Gbc(info) => gbc::spoiler_log::spoiler_log(&rom, info, &title),
-                Game::Gen4(info) => gen4::spoiler_log::spoiler_log(&rom, info, &title),
-                Game::Gen5(info) => gen5::spoiler_log::spoiler_log(&rom, info, &title),
-            };
+            let log = self.game.spoiler_log(&rom, &title);
             piece.extend(self.zip.add(&format!("{stem}.txt"), log.as_bytes()).map_err(JsValue::from_str)?);
         }
         Ok(piece)
@@ -272,27 +303,27 @@ pub fn edit_save(save: Vec<u8>, box_fainted: bool, money: Option<u32>) -> Result
 }
 
 /// The work every ROM of one request shares: detection and the species pool.
-fn prepare(rom: &[u8], options: &Options) -> Result<(Game, SpeciesPool), JsValue> {
-    let game = Game::detect(rom).ok_or_else(|| JsValue::from_str("Unknown ROM"))?;
+fn prepare(rom: &[u8], options: &Options) -> Result<(Game, SpeciesPool), String> {
+    let game = Game::detect(rom).ok_or("Unknown ROM")?;
     let pool = match game {
-        Game::Gbc(info) => gbc::species_pool(rom, info, options).map_err(|e| JsValue::from_str(&e))?,
+        Game::Gbc(info) => gbc::species_pool(rom, info, options)?,
         Game::Gen3(info) => gen3_pool(rom, info, options)?,
-        Game::Gen4(info) => gen4::species_pool(rom, info, options).map_err(|e| JsValue::from_str(&e))?,
-        Game::Gen5(info) => gen5::species_pool(rom, info, options).map_err(|e| JsValue::from_str(&e))?,
+        Game::Gen4(info) => gen4::species_pool(rom, info, options)?,
+        Game::Gen5(info) => gen5::species_pool(rom, info, options)?,
     };
     Ok((game, pool))
 }
 
-fn randomize(rom: Vec<u8>, seed: u64, options: &Options, game: Game, pool: &SpeciesPool) -> Result<Vec<u8>, JsValue> {
+fn randomize(rom: Vec<u8>, seed: u64, options: &Options, game: Game, pool: &SpeciesPool) -> Result<Vec<u8>, String> {
     match game {
-        Game::Gbc(info) => gbc::randomize(rom, seed, options, info, pool).map_err(|e| JsValue::from_str(&e)),
+        Game::Gbc(info) => gbc::randomize(rom, seed, options, info, pool),
         Game::Gen3(info) => Ok(randomize_gen3(rom, seed, options, info, pool)),
-        Game::Gen4(info) => gen4::randomize(rom, seed, options, info, pool).map_err(|e| JsValue::from_str(&e)),
-        Game::Gen5(info) => gen5::randomize(rom, seed, options, info, pool).map_err(|e| JsValue::from_str(&e)),
+        Game::Gen4(info) => gen4::randomize(rom, seed, options, info, pool),
+        Game::Gen5(info) => gen5::randomize(rom, seed, options, info, pool),
     }
 }
 
-fn gen3_pool(rom: &[u8], rom_info: &RomInfo, options: &Options) -> Result<SpeciesPool, JsValue> {
+fn gen3_pool(rom: &[u8], rom_info: &RomInfo, options: &Options) -> Result<SpeciesPool, String> {
     let pokemon_count = rom_info.pokemon_count as usize;
     let species = read_valid_species(
         rom,
@@ -302,7 +333,7 @@ fn gen3_pool(rom: &[u8], rom_info: &RomInfo, options: &Options) -> Result<Specie
     );
     let base_stat_totals = if options.similar_strength {
         let totals = find_base_stats_table(rom).and_then(|table| read_base_stat_totals(rom, table, pokemon_count));
-        Some(totals.ok_or_else(|| JsValue::from_str("Couldn't find the base stats in this ROM."))?)
+        Some(totals.ok_or("Couldn't find the base stats in this ROM.")?)
     } else {
         None
     };
@@ -383,6 +414,72 @@ mod tests {
             })
             .collect();
         assert_eq!(outputs, ["34C4D01D", "5D77B83C", "F5EA0E6B", "4210C32A"]);
+    }
+
+    /// Every ROM in `roms/` (any name; earlier outputs are skipped) must randomize with every
+    /// option and rule, give the same ROM for the same seed, stay the same game, and stay
+    /// untouched with nothing selected. The spoiler logs land in `roms/logs/` for reading.
+    #[test]
+    #[ignore = "requires the local ROMs in roms/, which are not checked into the repo"]
+    fn every_rom_in_the_folder_randomizes_cleanly() {
+        let mut files: Vec<_> = std::fs::read_dir(ROM_DIR)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| matches!(path.extension().and_then(|e| e.to_str()), Some("gb" | "gbc" | "gba" | "nds")))
+            .filter(|path| {
+                let name = path.file_name().unwrap().to_string_lossy();
+                !name.contains("-seed") && !name.starts_with("forced") && !name.starts_with("randomized")
+            })
+            .collect();
+        files.sort();
+        std::fs::create_dir_all(format!("{ROM_DIR}logs")).unwrap();
+        let mut failures = Vec::new();
+        for path in files {
+            let file = path.file_stem().unwrap().to_string_lossy().into_owned();
+            let rom = std::fs::read(&path).unwrap();
+            let Some(game) = Game::detect(&rom) else {
+                failures.push(format!("{file}: not detected"));
+                continue;
+            };
+            let run = |seed: u64, options: &Options| -> Result<Vec<u8>, String> {
+                let (game, pool) = prepare(&rom, options)?;
+                randomize(rom.clone(), seed, options, game, &pool)
+            };
+            let check = || -> Result<(), String> {
+                let all = Options { rare_candies_in_pc: true, ..Options::new() };
+                let out = run(1, &all)?;
+                if hash(&out) == hash(&rom) {
+                    return Err("nothing changed".into());
+                }
+                if hash(&run(1, &all)?) != hash(&out) {
+                    return Err("the same seed gave a different ROM".into());
+                }
+                if !matches!(game, Game::Gen3(_)) && Game::detect(&out).map(|g| g.name()) != Some(game.name()) {
+                    return Err("the output isn't detected as the same game".into());
+                }
+                std::fs::write(format!("{ROM_DIR}logs/{file}.vanilla.txt"), game.spoiler_log(&rom, game.name())).unwrap();
+                let log = game.spoiler_log(&out, &format!("{}, seed 1", game.name()));
+                std::fs::write(format!("{ROM_DIR}logs/{file}.txt"), &log).unwrap();
+                if log.contains("not readable") {
+                    return Err("the spoiler log couldn't read everything".into());
+                }
+                let rules = Options { unique_wild_pokemon: true, similar_strength: true, legendaries_stay_legendary: true, ..all };
+                run(2, &rules)?;
+                run(3, &Options { ban_legendaries: true, ..all })?;
+                let nothing = Options { randomize_wild_pokemon: false, randomize_starter: false, randomize_static_encounters: false, randomize_trainer_battles: false, ..Options::new() };
+                if hash(&run(4, &nothing)?) != hash(&rom) {
+                    return Err("nothing selected, but the ROM changed".into());
+                }
+                Ok(())
+            };
+            let started = std::time::Instant::now();
+            let result = check();
+            eprintln!("{file} ({}): {:?} in {:.1?}", game.name(), result, started.elapsed());
+            if let Err(e) = result {
+                failures.push(format!("{file} ({}): {e}", game.name()));
+            }
+        }
+        assert!(failures.is_empty(), "\n{}", failures.join("\n"));
     }
 
     #[test]

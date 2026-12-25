@@ -20,7 +20,9 @@ const NOP: u8 = 0x00;
 
 /// Gen 1: "So! You want / NAME?" over "So! You want the / fire #MON, / CHARMANDER?" (pokered
 /// `text/OaksLab.asm`). Gen 2: "NAME?" where the text names the starter, after a line break.
-pub fn write_starter_texts(rom: &mut [u8], info: &GbcRomInfo, starters: &[u8]) {
+/// Returns how many texts were written.
+pub fn write_starter_texts(rom: &mut [u8], info: &GbcRomInfo, starters: &[u8]) -> usize {
+    let mut written = 0;
     for (&at, &species) in info.starter_texts.iter().zip(starters) {
         let Ok(mut text) = pokemon_name(rom, info, species) else { continue };
         text.extend([QUESTION_MARK, DONE]);
@@ -38,8 +40,10 @@ pub fn write_starter_texts(rom: &mut [u8], info: &GbcRomInfo, starters: &[u8]) {
         };
         if let Some(place) = rom.get_mut(start..start + text.len()) {
             place.copy_from_slice(&text);
+            written += 1;
         }
     }
+    written
 }
 
 /// A pointer to `offset` as code in its own bank sees it.
@@ -50,7 +54,8 @@ fn bank_pointer(offset: usize) -> [u8; 2] {
 /// pokered `StarterDex` sets the owned flags of the original starters (`ld a, flags; ld
 /// [wPokedexOwned], a`), shows the entry, then clears them (`xor a; ld [wPokedexOwned], a`).
 /// Both parts jump to routines in free space that set and clear the new starters' flags instead.
-pub fn patch_starter_dex(rom: &mut [u8], dex: StarterDex, starter_dex_numbers: &[u8]) {
+/// Returns whether the code was where it belongs.
+pub fn patch_starter_dex(rom: &mut [u8], dex: StarterDex, starter_dex_numbers: &[u8]) -> bool {
     let mut flags = BTreeMap::new();
     for &number in starter_dex_numbers.iter().filter(|&&n| n > 0) {
         let index = number as usize - 1;
@@ -69,7 +74,7 @@ pub fn patch_starter_dex(rom: &mut [u8], dex: StarterDex, starter_dex_numbers: &
     let same_bank = [dex.off, on_routine, end - 1].iter().all(|o| o / BANK_SIZE == dex.on / BANK_SIZE);
     // Red/Blue outside the USA inherit the US code offsets with their own RAM address
     if !(same_bank && (patched || (original && free))) {
-        return;
+        return false;
     }
     let mut on = Vec::new();
     let mut off = vec![XOR_A];
@@ -87,11 +92,25 @@ pub fn patch_starter_dex(rom: &mut [u8], dex: StarterDex, starter_dex_numbers: &
     rom[dex.on..dex.on + 5].copy_from_slice(&[jump_to_ours[0], jump_to_ours[1], jump_to_ours[2], NOP, NOP]);
     let [low, high] = bank_pointer(off_routine);
     rom[dex.off..dex.off + 4].copy_from_slice(&[JP, low, high, NOP]);
+    true
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires the local Red, Blue, Gold, Silver and Crystal (U) ROMs"]
+    fn the_lab_texts_and_the_starter_dex_patch_fit_the_real_roms() {
+        for file in crate::test_roms::GAME_BOY {
+            let mut rom = crate::read_test_rom(file);
+            let info = crate::rom_registry::gbc::lookup_rom(&rom).unwrap();
+            assert_eq!(write_starter_texts(&mut rom, info, &[0x54, 0x99, 0xB0]), 3, "{file}");
+            if let Some(dex) = info.starter_dex {
+                assert!(patch_starter_dex(&mut rom, dex, &[25, 1, 4]), "{file}");
+            }
+        }
+    }
 
     #[test]
     fn the_starter_dex_sets_and_clears_the_new_starters_flags() {

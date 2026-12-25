@@ -113,7 +113,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires local Emerald (U) and Sapphire (U) ROM files that are not checked into the repo"]
+    #[ignore = "requires the local Emerald, Sapphire, Ruby, FireRed and LeafGreen (U) ROMs"]
     fn real_roamers_get_new_species() {
         let mut emerald = crate::read_test_rom(crate::EMERALD_U);
         let info = lookup_rom(crate::hash(&emerald)).unwrap();
@@ -133,5 +133,14 @@ mod tests {
         assert_eq!(read_u16(&sapphire, roamer), 407, "Sapphire's roamer is Latias");
         randomize_roamers(&mut sapphire, info, &SpeciesPool::uniform(vec![25]), &mut rng);
         assert!(info.roamers[0].species_offsets.iter().all(|&o| read_u16(&sapphire, o) == 25));
+
+        for file in [crate::test_roms::RUBY_U, crate::test_roms::FIRERED_U, crate::test_roms::LEAFGREEN_U] {
+            let mut rom = crate::read_test_rom(file);
+            let info = lookup_rom(crate::hash(&rom)).unwrap();
+            randomize_roamers(&mut rom, info, &SpeciesPool::uniform(vec![25]), &mut rng);
+            for roamer in &info.roamers {
+                assert!(roamer.species_offsets.iter().all(|&o| read_u16(&rom, o) == 25), "{file}: {}", roamer.name);
+            }
+        }
     }
 }

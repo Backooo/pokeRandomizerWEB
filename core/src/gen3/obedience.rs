@@ -104,4 +104,14 @@ mod tests {
         let mut sapphire = crate::read_test_rom("Pokemon - Sapphire Version (USA).gba");
         assert!(!patch_mew_deoxys_obedience(&mut sapphire));
     }
+
+    #[test]
+    #[ignore = "requires the local FireRed (U) and LeafGreen (U) ROMs"]
+    fn both_frlg_patches_find_their_code_once() {
+        for file in [crate::test_roms::FIRERED_U, crate::test_roms::LEAFGREEN_U] {
+            let mut rom = crate::read_test_rom(file);
+            assert!(patch_mew_deoxys_obedience(&mut rom), "{file}");
+            assert_eq!(patch_frlg_kanto_dex_evolutions(&mut rom), 2, "{file}: level-up and stone checks");
+        }
+    }
 }

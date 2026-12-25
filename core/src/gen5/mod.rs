@@ -10,7 +10,6 @@ use crate::Options;
 use crate::bytes::{find_unique, read_u16, write_u16};
 use crate::nds::pokemon::{DsTrainer, randomize_statics};
 use crate::nds::spoiler_log::{Area, Place};
-use crate::nds::text::{Encryption, read_messages, replace_all, write_messages};
 use crate::nds::{NdsRom, NdsView, lz, narc};
 use crate::species_pool::SpeciesPool;
 use crate::rom_registry::gen5::{Gen5Kind, Gen5RomInfo};
@@ -111,11 +110,10 @@ fn randomize_starters(nds: &mut NdsRom, info: &Gen5RomInfo, pool: &SpeciesPool, 
         let range = scripts.get(member as usize)?;
         (range.start + offset + 2 <= range.end).then_some(range.start + offset)
     };
-    let (mut old, mut chosen) = ([0u16; 3], [0u16; 3]);
+    let mut chosen = [0u16; 3];
     for (n, places) in info.starters.iter().enumerate() {
         let first = places.first().and_then(|&p| at(p)).ok_or("A starter's script offset is outside its file.")?;
-        old[n] = read_u16(&nds.bytes, first);
-        chosen[n] = pool.pick(old[n], rng);
+        chosen[n] = pool.pick(read_u16(&nds.bytes, first), rng);
         for &place in places {
             if let Some(position) = at(place) {
                 write_u16(&mut nds.bytes, position, chosen[n]);
@@ -134,28 +132,9 @@ fn randomize_starters(nds: &mut NdsRom, info: &Gen5RomInfo, pool: &SpeciesPool, 
             }
         }
     }
+    // the starter scene's text names them through placeholders the game fills in itself
     replace_starter_graphics(nds, info, chosen);
-    rename_starters_in_text(nds, info, old, chosen);
     Ok(())
-}
-
-/// The story text of the starter scene names the starters (Bianca's and Cheren's lines too). Unlike
-/// UPR, which writes English sentences, only the names change, so the text keeps its language;
-/// the type words stay. Cosmetic: without the old names nothing changes.
-fn rename_starters_in_text(nds: &mut NdsRom, info: &Gen5RomInfo, old: [u16; 3], new: [u16; 3]) -> Option<()> {
-    let text = info.text.as_ref()?;
-    let names = read_messages(nds.view(), info.file("TextStrings").ok()?, text.pokemon_names, Encryption::Gen5)?;
-    let name = |species: u16| names.strings.get(species as usize).cloned();
-    let pairs = (0..3).map(|i| Some((name(old[i])?, name(new[i])?))).collect::<Option<Vec<_>>>()?;
-    let story = info.file("TextStory").ok()?;
-    let index = text.starter_location?;
-    let mut messages = read_messages(nds.view(), story, index, Encryption::Gen5)?;
-    let mut changed = false;
-    for string in &mut messages.strings {
-        changed |= replace_all(string, &pairs);
-    }
-    changed.then_some(())?;
-    write_messages(nds, story, index, &messages, Encryption::Gen5)
 }
 
 /// Sprites per species in the Pokémon graphics NARC: the front sprite comes first, the palette 18th.
@@ -218,6 +197,23 @@ fn randomize_trainers(nds: &mut NdsRom, info: &Gen5RomInfo, pool: &SpeciesPool, 
 }
 
 #[cfg(test)]
+mod real_rom_tests {
+    use super::*;
+    use crate::rom_registry::gen5::lookup_rom;
+
+    #[test]
+    #[ignore = "requires the local Black, White, Black 2 and White 2 (U) ROMs"]
+    fn the_selection_screen_fits_the_real_roms() {
+        for file in crate::test_roms::GEN5 {
+            let mut nds = NdsRom::new(crate::read_test_rom(file)).unwrap();
+            let view = NdsView { bytes: &nds.bytes };
+            let info = lookup_rom(&view.game_code(), view.version()).unwrap();
+            assert!(replace_starter_graphics(&mut nds, info, [25, 1, 4]).is_some(), "{file}: selection screen");
+        }
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::nds::{narc, test_rom::Builder};
@@ -266,27 +262,6 @@ mod tests {
     }
 
     #[test]
-    fn the_starter_scene_text_names_the_new_starters() {
-        use crate::nds::text::{Messages, gen5_strings};
-        let info = lookup_rom("IRBO", 0).unwrap();
-        let text = info.text.as_ref().unwrap();
-        let names: Vec<Vec<u16>> = ["", "Ab", "Cd", "Ef"].iter().map(|n| n.encode_utf16().collect()).collect();
-        let line: Vec<u16> = "Ab, Cd or Ef?".encode_utf16().collect();
-        let mut strings = vec![vec![0u8; 4]; text.pokemon_names + 1];
-        strings[text.pokemon_names] = Messages::gen5_file(names);
-        let mut story = vec![vec![0u8; 4]; text.starter_location.unwrap() + 1];
-        story[text.starter_location.unwrap()] = Messages::gen5_file(vec![line, vec![0x41]]);
-        let mut builder = Builder::new();
-        builder.files.push((info.file("TextStrings").unwrap().into(), narc::build(&strings)));
-        builder.files.push((info.file("TextStory").unwrap().into(), narc::build(&story)));
-        let mut rom = NdsRom::new(builder.build()).unwrap();
-
-        rename_starters_in_text(&mut rom, info, [1, 2, 3], [2, 3, 1]).unwrap();
-        let range = rom.view().narc_members(info.file("TextStory").unwrap()).unwrap()[text.starter_location.unwrap()].clone();
-        assert_eq!(gen5_strings(&rom.bytes[range]), ["Cd, Ef or Ab?", "A"]);
-    }
-
-    #[test]
     fn the_selection_screen_gets_the_new_starters_palettes_and_sprites() {
         let info = lookup_rom("IRBO", 0).unwrap();
         let mut graphics = vec![vec![0u8; 4]; 26 * GRAPHICS_PER_SPECIES];
@@ -308,3 +283,4 @@ mod tests {
         assert_eq!(&narc_bytes[members[1].clone()], &[1; 4], "other members stay");
     }
 }
+

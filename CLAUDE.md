@@ -4,7 +4,7 @@ Browser-based Pokémon ROM randomizer, written in Rust (compiled to WASM), aimed
 Nuzlocke players. Everything runs client-side: the ROM never leaves the browser, there
 is no server. An open-source release is planned.
 
-> **Status caveat:** sections 3–6 were checked against the code on 2026-12-24. If
+> **Status caveat:** sections 3–6 were checked against the code on 2026-12-25. If
 > `git log` shows later work, re-check `core/src/` before trusting them.
 
 ---
@@ -32,9 +32,10 @@ is no server. An open-source release is planned.
   Gold/Silver are placeholders in UPR-FVX that inherit Gold (U)'s offsets, so they aren't detected),
   Gen 3 (all 45 official releases), Gen 4 (all 42 sections of
   `gen4_offsets.ini`: Diamond, Pearl, Platinum, HeartGold, SoulSilver) and Gen 5 (all 28 of
-  `gen5_offsets.ini`: Black, White, Black 2, White 2). Gen 4 and 5 are built from UPR-FVX's
-  layouts and tested on synthetic ROM images only; no DS ROM was available. The same goes for
-  Gen 1 and 2. The remaining gaps are in section 7.
+  `gen5_offsets.ini`: Black, White, Black 2, White 2). Gen 1, 2, 4 and 5 are built from
+  UPR-FVX's layouts; since 2026-12-25 every randomizer and patch runs against the US ROMs of
+  all generations (section 3, Tests), but nothing outside Gen 3 was played in an emulator yet.
+  The remaining gaps are in section 7.
 
 ## 2. Hard constraints
 
@@ -67,7 +68,8 @@ core/                           Rust crate (cdylib + rlib): wasm-bindgen, crc32f
   src/nds/                      DS ROMs: header CRC, FNT/FAT, NARC members (narc::rebuild),
                                 overlays, ARM9 (extend_arm9), BLZ, LZ10/LZ11 (lz.rs);
                                 pokemon.rs: Gen 4/5 species pool, scripted statics, trainer walk;
-                                text.rs: Gen 4/5 message decryption; spoiler_log.rs: the DS log
+                                text.rs: Gen 4/5 message decryption, Gen 4 writing;
+                                spoiler_log.rs: the DS log
   src/gen4/                     Gen 4 randomizers (encounters.rs: DPPt/HGSS wild layouts as
                                 labelled areas, roamers.rs, starter_scripts.rs: rival/tag
                                 battle checks and the DPPt selection screen, spoiler_log.rs)
@@ -106,10 +108,13 @@ Build: in `web/`, `npm run dev` / `npm run build` first run
 (needs `wasm-pack` and the `wasm32-unknown-unknown` target).
 
 Tests: `cargo test` in `core/`. Tests that need a real ROM are `#[ignore]` and load it with
-`crate::read_test_rom(crate::EMERALD_U)`; run them with `cargo test -- --include-ignored`
-when `roms/Pokemon - Emerald Version (USA, Europe).gba` (and, for the obedience test,
-`roms/Pokemon - Sapphire Version (USA).gba`) are present. The forcing test in `lib.rs` writes
-`roms/forced-411.gba` for emulator checks.
+`crate::read_test_rom(name)` (No-Intro file names: `EMERALD_U` and `test_roms` in `lib.rs`);
+run them with `cargo test --release -- --include-ignored` when the US ROMs are in `roms/`.
+`every_rom_in_the_folder_randomizes_cleanly` takes every ROM there (any name): all options and
+rules, same seed → same ROM, still detected, nothing selected → unchanged; it writes vanilla and
+seed-1 spoiler logs to `roms/logs/` for reading. Patches that skip silently (starter texts, the
+selection screens, FRLG obedience/Kanto Dex, roamer patches) have their own real-ROM tests.
+The forcing test in `lib.rs` writes `roms/forced-411.gba` for emulator checks.
 
 Public WASM API:
 - `randomize_rom(rom: Vec<u8>, seed: u64, options: Options) -> Result<Vec<u8>, JsValue>`.
@@ -224,12 +229,12 @@ Gen 1/2/4/5 follow the same order in their own `randomize`.
   = 410 Deoxys; `cmp r0,r1; beq`), and `97 28` (`cmp r0,#0x97`, Mew) at `+0x16`. Zeroing
   `+0` and `+0x16` makes both compare against species 0 (UPR-FVX does the same). Emerald (U):
   `0x45C70`. Ruby/Sapphire have no such check. Found by signature, so no per-ROM offsets;
-  FRLG is unverified (no ROM).
+  found once in FireRed/LeafGreen (U) as well (not played).
 - **FRLG Kanto Dex evolution check:** without the National Dex, FRLG won't evolve into
   species above 151. The checks are `97 28 14 DD` (level-up: `cmp r0,#0x97; ble`) and
   `97 28 08 D9` (stones: `bls`); `patch_frlg_kanto_dex_evolutions` turns each into
   `C0 46 xx E0` (`nop; b` with the same offset), only if the pattern occurs exactly once
-  (UPR-FVX's constants and rule). Unverified, no FRLG ROM here.
+  (UPR-FVX's constants and rule). Both occur once in FireRed/LeafGreen (U) (not played).
 - **Base stats (all Gen 3):** the ini has `PokemonStats` only for Ruby/Sapphire, so
   `find_base_stats_table` searches for Bulbasaur's entry (`2D 31 31 2D 41 41 0C 03 2D 40`:
   stats 45/49/49/45/65/65, Grass/Poison, catch rate 45, EXP 64); the table starts one 28-byte
@@ -242,7 +247,8 @@ Gen 1/2/4/5 follow the same order in their own `randomize`.
     `0x1F70FC`). Emerald/FRLG also point to it from `0x144`; RS don't.
   - Maps: `MapHeaders` (`gMapGroups`) → group table → map header; byte `0x14` is the map
     section ID. RSE: `MapLabels` are 8-byte region map entries with the name pointer at `+4`.
-    FRLG: `MapLabels` are plain name pointers starting at section `0x58` (from UPR, unverified).
+    FRLG: `MapLabels` are plain name pointers starting at section `0x58` (from UPR; the
+    FireRed (U) log names its maps right).
   - Trainers: name at entry `+4` (`TrainerNameLength`), class ID at `+1` indexes
     `TrainerClassNames` (`TrainerClassNameLength` per entry). Japanese sections use
     `TableFile=gba_jpn` and shorter lengths.
@@ -282,7 +288,7 @@ Gen 1/2/4/5 follow the same order in their own `randomize`.
   `gen3_offsets.ini`; for data cross-checks: `pret/pokeemerald`
   (`src/data/wild_encounters.json`, `include/constants/maps.h`).
 
-## 5b. DS and Gen 4 knowledge (from UPR-FVX `Gen4RomHandler`, `NDSRom`; unverified on ROMs)
+## 5b. DS and Gen 4 knowledge (from UPR-FVX `Gen4RomHandler`, `NDSRom`; checked on the US ROMs, not played)
 
 - **DS header:** game code `0x0C`, version `0x1E`, ARM9 offset/RAM/size `0x20/0x28/0x2C`, FNT
   `0x40/0x44`, FAT `0x48/0x4C`, ARM9 overlay table `0x50/0x54`, banner `0x68`, used ROM size
@@ -347,9 +353,9 @@ Gen 1/2/4/5 follow the same order in their own `randomize`.
   `GetPlayerCounterpartStarter` (pokeplatinum `system_vars.c`): an if/else on Turtwig, Chimchar
   and Piplup in the ARM9, so they name the vanilla species. UPR replaces the strings with English
   text instead. Left as it is (maintainer's decision, 2026-12-25: not worth a code patch).
-- **Not done:** Rare Candies, save tools. Checked on synthetic ROM images only.
+- **Not done:** Rare Candies, save tools.
 
-## 5c. Gen 5 knowledge (from UPR-FVX `Gen5RomHandler`; unverified on ROMs)
+## 5c. Gen 5 knowledge (from UPR-FVX `Gen5RomHandler`; checked on the US ROMs, not played)
 
 - `gen5_offsets.ini` writes `CopyFrom=IRBO` with a game code; `resolve_copy_from` accepts a
   section name or a `Game` code. Offsets mix decimal and hex (`782:639, 782:0x361`):
@@ -380,13 +386,12 @@ Gen 1/2/4/5 follow the same order in their own `randomize`.
   are member 0 of `MapTableFile`, 48 bytes each: name index at 26, wild set at 20 (BW `u16`,
   B2W2 byte). UPR's Pokédex-given script change for new starters is left out (undocumented
   inserted commands in a script that blocks the game's start if wrong).
-- **Starter text:** in `TextStory` member `StarterLocationTextOffset`, every old starter name
-  becomes the new one (UPR writes the ini's `StoryText<...>` templates with English type names
-  instead). The type words stay. Writing follows UPR `saveEntry`: strings under their old first
-  key, the section padded to 4 bytes with one more end marker, a second (Japanese kanji)
-  section moved behind it unchanged.
+- **Starter text:** the starter scene (`TextStory` member `StarterLocationTextOffset`) names
+  every starter through placeholders the game fills from the species (checked in Black and
+  Black 2 (U)), so the names are right without a patch. Only the type words stay ("The
+  Water-type Pokémon", BW strings 16-18, B2W2 35-37); UPR writes English templates there.
 
-## 5d. Gen 1 and 2 knowledge (from UPR-FVX `Gen1/Gen2RomHandler`; unverified on ROMs)
+## 5d. Gen 1 and 2 knowledge (from UPR-FVX `Gen1/Gen2RomHandler`; checked on the US ROMs, not played)
 
 - **Detection:** Gen 1 by the title at `0x134`, Gen 2 by the 4-letter code at `0x13F`; plus
   version `0x14C` and non-Japanese flag `0x14A`. Several Gen 1 languages share title and
@@ -481,13 +486,15 @@ Done:
   screen sprites), statics (incl. fake-ball items), trainers (+ B2W2 PWT Driftveil teams),
   Black/White roamers; all rules; batch, BPS, start save.
 - Frontend: upload, ROM detection, options, seed, download.
-- Tests: unit tests on synthetic byte buffers, plus `#[ignore]` tests against Emerald (U),
-  including `randomize_rom` itself (same seed → same ROM, everything off → ROM unchanged).
+- Tests: unit tests on synthetic byte buffers, plus `#[ignore]` tests against the US ROMs of
+  every generation (section 3), including `randomize_rom` itself (same seed → same ROM,
+  everything off → ROM unchanged). The vanilla logs match the games (Route 1, Odd Eggs, Game
+  Corner prizes, first trainers).
 
 Not verified:
-- In-game behaviour on FireRed/LeafGreen and on non-English ROMs (only Emerald (U) and
-  Sapphire (U) ROMs are available locally). FRLG starter offsets come from UPR-FVX.
-- The Mew/Deoxys patch in-game (only checked at byte level in Emerald (U)).
+- In-game behaviour outside Emerald (U): nothing else was played in an emulator yet. No
+  non-English ROM was checked at all.
+- The Mew/Deoxys patch in-game (only checked at byte level).
 - The start save in an emulator, and the new download controls in a browser (built and
   type-checked only). The ZIP itself was extracted with `Expand-Archive` and `tar`.
 
@@ -507,16 +514,16 @@ A feature is only done when it works on every supported version, or the gap is l
    - stretch: skip the intro and pre-fill name/gender. The start save already covers every run
      after the first; a real patch changes control flow (Birch's speech is C code, the starter
      choice a Route 101 script), so it needs research and in-emulator testing per version.
-3. **Gen 4 gaps:** test on real ROMs first. Missing: Rare Candies, save tools, HGSS's type word
+3. **Gen 4 gaps:** play-test in an emulator first. Missing: Rare Candies, save tools, HGSS's type word
    in the starter text, the Pokédex area data after wild randomization (UPR `updatePokedexAreaDataDPPt`/`HGSS`).
    Event Pokémon: per Bulbapedia ("Fateful encounter", "Obedience") Gen 4 has no
    Mew/Deoxys-style disobedience, the flag only gates events (e.g. Shaymin's Flower Paradise);
    UPR patches nothing either. Not checked in-game.
-4. **Gen 5 gaps:** test on real ROMs first. Missing like Gen 4: Rare Candies, save tools; the
+4. **Gen 5 gaps:** play-test in an emulator first. Missing like Gen 4: Rare Candies, save tools; the
    type words in the starter text; the Pokédex area data (UPR `updatePokedexAreaData`). The
    B2W2 Habitat List stays vanilla (decided 2026-12-25): UPR's writer is commented out because
    the game crashes when a list gets too many entries, and the list is display only.
-5. **Gen 1/2 gaps:** test on real ROMs and saves first.
+5. **Gen 1/2 gaps:** play-test in an emulator and check the save tools on real saves first.
    Gen 2 has no Rare Candy option: its PC starts empty (pokecrystal `_ResetWRAM` only clears
    the lists), so there is no item to swap, and adding one means new code.
 

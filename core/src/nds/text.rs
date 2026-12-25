@@ -90,13 +90,11 @@ fn to_text(chars: &[u16], variable: u16, table: &HashMap<u16, &str>, plain_unico
     text.trim().to_string()
 }
 
-/// A decrypted message file: each string's characters up to its end marker (compressed
-/// strings unpacked). Gen 5 also keeps each string's first key and unknown word for writing back.
+/// A decrypted Gen 4 message file: each string's characters up to its end marker (compressed
+/// strings unpacked), and the file's key for writing it back.
 pub struct Messages {
     pub strings: Vec<Vec<u16>>,
     key: u16,
-    keys: Vec<u16>,
-    unknowns: Vec<u16>,
 }
 
 fn until_end(chars: &[u16]) -> Vec<u16> {
@@ -123,7 +121,7 @@ pub fn gen4_decrypt(data: &[u8]) -> Option<Messages> {
             Some(until_end(&chars))
         })
         .collect::<Option<Vec<_>>>()?;
-    Some(Messages { strings, key: seed, keys: Vec::new(), unknowns: Vec::new() })
+    Some(Messages { strings, key: seed })
 }
 
 fn gen4_pointer_key(seed: u16, i: usize) -> usize {
@@ -167,12 +165,12 @@ pub fn gen4_strings(data: &[u8]) -> Vec<String> {
 /// A Gen 5 message file: section count, entry count, section offsets from 12; in the first
 /// section, (u32 offset, u16 length, u16 unknown) per entry. The key comes from the last
 /// character (XOR 0xFFFF) and rotates right by 3 per character, going backwards.
-pub fn gen5_decrypt(data: &[u8]) -> Option<Messages> {
+fn gen5_decrypt(data: &[u8]) -> Option<Vec<Vec<u16>>> {
     let (sections, count, section) = (u16_at(data, 0)?, u16_at(data, 2)?, u32_at(data, 12)?);
     if sections == 0 {
         return None;
     }
-    let mut messages = Messages { strings: Vec::new(), key: 0, keys: Vec::new(), unknowns: Vec::new() };
+    let mut strings = Vec::new();
     for j in 0..count as usize {
         let entry = section + 4 + j * 8;
         let (offset, length) = (u32_at(data, entry)?, u16_at(data, entry + 4)?);
@@ -183,107 +181,32 @@ pub fn gen5_decrypt(data: &[u8]) -> Option<Messages> {
             *c ^= key;
             key = key.rotate_right(3);
         }
-        messages.keys.push(key.rotate_left(3)); // the key of the first character
-        messages.unknowns.push(u16_at(data, entry + 6)?);
         if chars.first() == Some(&COMPRESSED) {
             chars = decompress(&chars, 16);
         }
-        messages.strings.push(until_end(&chars));
+        strings.push(until_end(&chars));
     }
-    Some(messages)
-}
-
-/// Rebuilds the first section (UPR-FVX `saveEntry`): each string uncompressed with its end
-/// marker, under its old first key; the section is padded to 4 bytes with one more end marker.
-/// A second section (the Japanese kanji text) moves behind it unchanged.
-pub fn gen5_encrypt(original: &[u8], messages: &Messages) -> Option<Vec<u8>> {
-    let sections = u16_at(original, 0)? as usize;
-    if !(1..=2).contains(&sections) || messages.keys.len() != messages.strings.len() {
-        return None;
-    }
-    let first = u32_at(original, 12)?;
-    let mut encrypted: Vec<Vec<u16>> = messages
-        .strings
-        .iter()
-        .zip(&messages.keys)
-        .map(|(chars, &key)| {
-            let mut key = key;
-            chars
-                .iter()
-                .chain([END].iter())
-                .map(|&c| {
-                    let e = c ^ key;
-                    key = key.rotate_left(3);
-                    e
-                })
-                .collect()
-        })
-        .collect();
-    let mut size: usize = encrypted.iter().map(|chars| chars.len() * 2).sum();
-    if size % 4 == 2
-        && let (Some(last), Some(&key)) = (encrypted.last_mut(), messages.keys.last())
-    {
-        last.push(END ^ key.rotate_left(3 * (last.len() as u32 % 16)));
-        size += 2;
-    }
-    let table = 4 + 8 * encrypted.len();
-    let mut section = ((table + size) as u32).to_le_bytes().to_vec();
-    let mut offset = table;
-    for (chars, unknown) in encrypted.iter().zip(&messages.unknowns) {
-        section.extend_from_slice(&(offset as u32).to_le_bytes());
-        section.extend_from_slice(&(chars.len() as u16).to_le_bytes());
-        section.extend_from_slice(&unknown.to_le_bytes());
-        offset += chars.len() * 2;
-    }
-    for c in encrypted.iter().flatten() {
-        section.extend_from_slice(&c.to_le_bytes());
-    }
-    let mut data = original.get(..first)?.to_vec();
-    data[4..8].copy_from_slice(&(section.len() as u32).to_le_bytes());
-    if sections == 2 {
-        let second = u32_at(original, 16)?;
-        let second_size = u32_at(original, second)?;
-        data[16..20].copy_from_slice(&((first + section.len()) as u32).to_le_bytes());
-        data.extend_from_slice(&section);
-        data.extend_from_slice(original.get(second..second + second_size)?);
-    } else {
-        data.extend_from_slice(&section);
-    }
-    Some(data)
+    Some(strings)
 }
 
 pub fn gen5_strings(data: &[u8]) -> Vec<String> {
-    let Some(messages) = gen5_decrypt(data) else { return Vec::new() };
-    messages.strings.iter().map(|chars| to_text(chars, VARIABLE_GEN5, gen5_table(), true)).collect()
+    let Some(strings) = gen5_decrypt(data) else { return Vec::new() };
+    strings.iter().map(|chars| to_text(chars, VARIABLE_GEN5, gen5_table(), true)).collect()
 }
 
-#[derive(Clone, Copy, PartialEq)]
-pub enum Encryption {
-    Gen4,
-    Gen5,
-}
-
-/// Member `index` of the message NARC at `path`.
-pub fn read_messages(view: NdsView, path: &str, index: usize, encryption: Encryption) -> Option<Messages> {
+/// Member `index` of the Gen 4 message NARC at `path`.
+pub fn read_messages(view: NdsView, path: &str, index: usize) -> Option<Messages> {
     let range = view.narc_members(path).ok()?.get(index)?.clone();
-    let data = &view.bytes[range];
-    match encryption {
-        Encryption::Gen4 => gen4_decrypt(data),
-        Encryption::Gen5 => gen5_decrypt(data),
-    }
+    gen4_decrypt(&view.bytes[range])
 }
 
-/// Writes member `index` of the message NARC at `path` back; the NARC is rebuilt.
-pub fn write_messages(nds: &mut NdsRom, path: &str, index: usize, messages: &Messages, encryption: Encryption) -> Option<()> {
+/// Writes member `index` of the Gen 4 message NARC at `path` back; the NARC is rebuilt.
+pub fn write_messages(nds: &mut NdsRom, path: &str, index: usize, messages: &Messages) -> Option<()> {
     let view = nds.view();
     let id = view.file_by_path(path).ok()?;
     let archive = view.file(id);
     let mut members: Vec<Vec<u8>> = narc::members(archive).ok()?.into_iter().map(|range| archive[range].to_vec()).collect();
-    let member = members.get_mut(index)?;
-    *member = match encryption {
-        Encryption::Gen4 => gen4_encrypt(messages),
-        Encryption::Gen5 => gen5_encrypt(member, messages)?,
-    };
+    *members.get_mut(index)? = gen4_encrypt(messages);
     let rebuilt = narc::rebuild(archive, &members).ok()?;
     nds.replace_file(id, &rebuilt);
     Some(())
@@ -293,18 +216,7 @@ pub fn write_messages(nds: &mut NdsRom, path: &str, index: usize, messages: &Mes
 impl Messages {
     /// A Gen 4 file's strings under any key, for tests elsewhere.
     pub fn gen4(strings: Vec<Vec<u16>>) -> Messages {
-        Messages { strings, key: 0x1234, keys: Vec::new(), unknowns: Vec::new() }
-    }
-
-    /// A one-section Gen 5 file with these strings, for tests elsewhere.
-    pub fn gen5_file(strings: Vec<Vec<u16>>) -> Vec<u8> {
-        let count = strings.len();
-        let mut header = vec![0u8; 16];
-        header[0..2].copy_from_slice(&1u16.to_le_bytes());
-        header[2..4].copy_from_slice(&(count as u16).to_le_bytes());
-        header[12..16].copy_from_slice(&16u32.to_le_bytes());
-        let messages = Messages { strings, key: 0, keys: (0..count as u16).map(|i| 0x2B1D ^ i).collect(), unknowns: vec![0; count] };
-        gen5_encrypt(&header, &messages).unwrap()
+        Messages { strings, key: 0x1234 }
     }
 }
 
@@ -398,30 +310,6 @@ mod tests {
         assert_eq!(gen4_encrypt(&messages), data, "unchanged strings give the same file");
         messages.strings[0].extend([0x0122, 0x0122]);
         assert_eq!(gen4_strings(&gen4_encrypt(&messages)), ["Ps11", "1"]);
-    }
-
-    #[test]
-    fn gen5_files_round_trip_and_keep_their_second_section() {
-        let mut messages =
-            Messages { strings: vec![vec![0x41, 0x42], vec![0x43]], key: 0, keys: vec![0x1D2B, 0x0F0F], unknowns: vec![7, 9] };
-        // a file with two sections; the second one must come along unchanged
-        let mut original = vec![0u8; 20];
-        original[0..2].copy_from_slice(&2u16.to_le_bytes());
-        original[2..4].copy_from_slice(&2u16.to_le_bytes());
-        original[12..16].copy_from_slice(&20u32.to_le_bytes());
-        original.extend_from_slice(&[0u8; 4]); // an empty first section, replaced below
-        let second = original.len() as u32;
-        original[16..20].copy_from_slice(&second.to_le_bytes());
-        original.extend_from_slice(&[8, 0, 0, 0, 0xAA, 0xBB, 0xCC, 0xDD]);
-        let data = gen5_encrypt(&original, &messages).unwrap();
-        assert_eq!(gen5_strings(&data), ["AB", "C"]);
-        let decrypted = gen5_decrypt(&data).unwrap();
-        assert_eq!((decrypted.keys.clone(), decrypted.unknowns.clone()), (vec![0x1D2B, 0x0F0F], vec![7, 9]));
-        let moved = u32_at(&data, 16).unwrap();
-        assert_eq!(&data[moved..moved + 8], &[8, 0, 0, 0, 0xAA, 0xBB, 0xCC, 0xDD]);
-        assert_eq!((u32_at(&data, 20).unwrap() % 4, data.len() % 4), (0, 0), "the section is padded to 4 bytes");
-        messages.strings[1] = vec![0x44, 0x45, 0x46];
-        assert_eq!(gen5_strings(&gen5_encrypt(&original, &messages).unwrap()), ["AB", "DEF"]);
     }
 
     #[test]

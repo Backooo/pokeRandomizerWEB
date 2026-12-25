@@ -18,6 +18,12 @@ fn table(raw: &'static str) -> HashMap<u16, &'static str> {
     raw.lines()
         .filter_map(|line| {
             let (code, text) = line.split_once('=')?;
+            // the games draw "PKMN" (as in "PKMN Trainer") with two glyphs
+            let text = match text.trim_start_matches('\\') {
+                "[PK]" => "PK",
+                "[MN]" => "MN",
+                _ => text,
+            };
             // control codes (`\x0000`, `\n`) aren't part of a name
             (!text.starts_with('\\')).then_some((u16::from_str_radix(code, 16).ok()?, text))
         })
@@ -269,6 +275,12 @@ mod tests {
             }
         }
         data
+    }
+
+    #[test]
+    fn the_pkmn_glyphs_read_as_letters() {
+        assert_eq!(to_text(&[0x01E0, 0x01E1, END], VARIABLE_GEN4, gen4_table(), false), "PKMN");
+        assert_eq!(to_text(&[0x2486, 0x2487, END], VARIABLE_GEN5, gen5_table(), true), "PKMN");
     }
 
     #[test]

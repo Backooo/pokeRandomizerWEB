@@ -30,7 +30,7 @@ is no server. An open-source release is planned.
   the finished product. 3DS (Gen 6–7) is undecided.
 - **Current ROM scope:** Gen 1 and 2 (20 + 22 sections of `gen1/gen2_offsets.ini`; Korean
   Gold/Silver are placeholders in UPR-FVX that inherit Gold (U)'s offsets, so they aren't detected),
-  Gen 3 (all 45 official releases), Gen 4 (all 42 sections of
+  Gen 3 (all 45 CRC32s of `gen3_offsets.ini`), Gen 4 (all 42 sections of
   `gen4_offsets.ini`: Diamond, Pearl, Platinum, HeartGold, SoulSilver) and Gen 5 (all 28 of
   `gen5_offsets.ini`: Black, White, Black 2, White 2). Gen 1, 2, 4 and 5 are built from
   UPR-FVX's layouts; since 2026-12-25 every randomizer and patch runs against the US ROMs of
@@ -470,9 +470,9 @@ Gen 1/2/4/5 follow the same order in their own `randomize`.
 ## 6. Status
 
 Done:
-- ROM detection for all 45 official Gen 3 releases (12 Ruby, 12 Sapphire, 6 Emerald,
-  15 FireRed/LeafGreen: every language and revision with its own `CRC32` in the ini),
-  parsed at runtime from the embedded ini.
+- ROM detection for 45 official Gen 3 releases (12 Ruby, 12 Sapphire, 6 Emerald,
+  15 FireRed/LeafGreen: every language and revision with its own `CRC32` in the ini; five
+  Japanese ones are missing, roadmap 6), parsed at runtime from the embedded ini.
 - Randomizers: wild encounters, starters, static encounters, trainer teams (including
   Mossdeep Steven); each one can be toggled. Rules: no legendaries, similar strength, unique
   wild Pokémon, legendaries only swap with legendaries.
@@ -562,6 +562,15 @@ A feature is only done when it works on every supported version, or the gap is l
 5. **Gen 1/2 gaps:** Red and Crystal were played up to the first route (section 6); Yellow,
    Gold/Silver and later parts (trainers, statics, the Odd Egg, Game Corner) not. Gen 2 has no Rare Candy option: its PC starts empty (pokecrystal `_ResetWRAM` only clears
    the lists), so there is no item to swap, and adding one means new code.
+6. **Releases the inis don't cover** (No-Intro lists, checked 2026-12-25 against mGBA's
+   `nointro.dat` and libretro-database's DS and GBC dats; they show "Unknown ROM", in UPR too):
+   Gen 1 Japanese Red Rev 1, Green Rev 1, Yellow Rev 1-3; Crystal (Australia); Gen 3 Japanese
+   Ruby/Sapphire Rev 1, LeafGreen Rev 1 and the Ruby/Sapphire Pokémon Box editions; Gen 4
+   Japanese Diamond Rev 1/5/6 and Pearl Rev 1/6. Offsets need the ROM, or for Crystal
+   (Australia) pret's `pokecrystal_au.sym`: 303 symbols moved against 1.1 (banks 0x15, 0x1C,
+   0x28, 0x6A, Game Corner among them), so its offsets can be derived but not copied.
+   The ini's Gen 4 `(E)` sections (versions 10/13) match no No-Intro dump; the European
+   English DS releases share the US game code and version.
 
 Manual verification trick: in mGBA's memory viewer, a file offset `X` appears at address
 `0x08000000 + X`; the words are shown byte-reversed (little-endian).

@@ -4,7 +4,7 @@ import type { SaveInfo } from "../lib/wasm";
 import { ErrorBanner } from "./ErrorBanner";
 import "./SaveTools.css";
 
-const MAX_SAVE_BYTES = 1024 * 1024; // Gen 3 saves are 128 KB plus a few bytes of emulator data
+const MAX_SAVE_BYTES = 1024 * 1024; // Game Boy saves are 32 KB, Gen 3 saves 128 KB, plus emulator extras
 const MAX_MONEY = 999_999;
 
 interface LoadedSave {
@@ -28,7 +28,7 @@ function download(bytes: Uint8Array, fileName: string) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-/** Edits a Gen 3 save from a run in progress, or a start save before it is used. */
+/** Edits a Gen 1, 2 or 3 save from a run in progress, or a start save before it is used. */
 export function SaveTools() {
   const inputRef = useRef<HTMLInputElement>(null);
   const [save, setSave] = useState<LoadedSave | null>(null);
@@ -40,7 +40,7 @@ export function SaveTools() {
   const load = async (file: File) => {
     setDone(null);
     try {
-      if (file.size > MAX_SAVE_BYTES) throw new Error("This file is too big to be a Gen 3 save.");
+      if (file.size > MAX_SAVE_BYTES) throw new Error("This file is too big to be a Gen 1, 2 or 3 save.");
       const bytes = new Uint8Array(await file.arrayBuffer());
       setSave({ name: file.name, bytes, info: await inspectSave(bytes) });
       setMoney("");
@@ -81,9 +81,9 @@ export function SaveTools() {
         Save tools
       </h2>
       <p className="savetools__intro">
-        Drop the .sav of a Gen III run to move fainted Pokémon into the PC or change the money. Edit your start
-        save here to begin every run with more money. You get the edited save back under the same name; keep a
-        backup.
+        Drop the .sav of a Gen I, II or III run to move fainted Pokémon into the PC or change the money. Edit your
+        start save here to begin every run with more money. In Gen I and II they go into the box that is active in
+        the game. You get the edited save back under the same name; keep a backup.
       </p>
 
       <div className="savetools__row">

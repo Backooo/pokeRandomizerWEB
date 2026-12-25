@@ -218,7 +218,29 @@ impl RomBatch {
     }
 }
 
-/// What a Gen 3 save holds, for the save tools on the page.
+/// What the save tools need from a save of any generation.
+trait SaveFile {
+    fn game(&self) -> &'static str;
+    fn money(&self) -> u32;
+    fn set_money(&mut self, money: u32);
+    /// Party size and how many of them fainted (eggs never count as fainted).
+    fn party_summary(&self) -> (usize, usize);
+    /// Moves the fainted party Pokémon into the PC; returns how many. Untouched on error.
+    fn box_fainted(&mut self) -> Result<usize, &'static str>;
+    fn into_bytes(self: Box<Self>) -> Vec<u8>;
+}
+
+/// Game Boy saves are 32 KB, Gen 3 saves 128 KB (both maybe with a few emulator bytes after).
+fn parse_save(bytes: Vec<u8>) -> Result<Box<dyn SaveFile>, JsValue> {
+    let save: Result<Box<dyn SaveFile>, _> = if bytes.len() < 0x10000 {
+        gbc::save::Save::parse(bytes).map(|save| Box::new(save) as _)
+    } else {
+        Save::parse(bytes).map(|save| Box::new(save) as _)
+    };
+    save.map_err(JsValue::from_str)
+}
+
+/// What a Gen 1, 2 or 3 save holds, for the save tools on the page.
 #[wasm_bindgen]
 pub struct SaveSummary {
     #[wasm_bindgen(getter_with_clone)]
@@ -230,16 +252,16 @@ pub struct SaveSummary {
 
 #[wasm_bindgen]
 pub fn read_save(save: Vec<u8>) -> Result<SaveSummary, JsValue> {
-    let save = Save::parse(save).map_err(JsValue::from_str)?;
+    let save = parse_save(save)?;
     let (party, fainted) = save.party_summary();
-    Ok(SaveSummary { game: save.game.name().to_string(), money: save.money(), party: party as u32, fainted: fainted as u32 })
+    Ok(SaveSummary { game: save.game().to_string(), money: save.money(), party: party as u32, fainted: fainted as u32 })
 }
 
 /// Moves fainted party Pokémon into the PC (if `box_fainted`) and sets the money (if given, at
-/// most 999,999). Returns the edited save; trailing emulator data after the 128 KB is kept.
+/// most 999,999). Returns the edited save; trailing emulator data (mGBA's clock) is kept.
 #[wasm_bindgen]
 pub fn edit_save(save: Vec<u8>, box_fainted: bool, money: Option<u32>) -> Result<Vec<u8>, JsValue> {
-    let mut save = Save::parse(save).map_err(JsValue::from_str)?;
+    let mut save = parse_save(save)?;
     if box_fainted {
         save.box_fainted().map_err(JsValue::from_str)?;
     }

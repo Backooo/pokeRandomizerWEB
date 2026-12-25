@@ -2,6 +2,7 @@
 //! (`Gen1RomHandler`, `Gen2RomHandler`). Species stay in place, so variable-length data
 //! (trainers) never moves.
 
+pub mod save;
 pub mod spoiler_log;
 mod starter_text;
 mod text;

@@ -109,7 +109,7 @@ export interface SaveInfo {
   fainted: number;
 }
 
-/** Throws with a readable message if the file isn't a valid Gen 3 save. */
+/** Throws with a readable message if the file isn't a valid Gen 1, 2 or 3 save. */
 export async function inspectSave(bytes: Uint8Array): Promise<SaveInfo> {
   await ensureInit();
   const summary = read_save(bytes);

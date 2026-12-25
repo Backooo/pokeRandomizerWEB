@@ -61,7 +61,8 @@ core/                           Rust crate (cdylib + rlib): wasm-bindgen, crc32f
   src/species_pool.rs           SpeciesPool (uniform or similar strength), LEGENDARIES (Gen 1-5)
   src/bytes.rs                  read_u16/read_u32/write_u16, find_unique (pattern found once)
   src/gbc/                      Gen 1 and 2 randomizers; starter_text.rs (lab text, Gen 1 starter
-                                Pokédex patch), text.rs (character tables), spoiler_log.rs
+                                Pokédex patch), text.rs (character tables), spoiler_log.rs,
+                                save.rs (Gen 1/2 saves for the save tools)
   src/rom_registry/gbc.rs       GbcRomInfo from gen1/gen2_offsets.ini, header-based lookup
   src/nds/                      DS ROMs: header CRC, FNT/FAT, NARC members (narc::rebuild),
                                 overlays, ARM9 (extend_arm9), BLZ, LZ10/LZ11 (lz.rs);
@@ -132,8 +133,9 @@ Public WASM API:
 - `rom_info(&[u8]) -> String` (display name or `"Unknown ROM"`).
 - Save tools (`web/src/components/SaveTools.tsx`, independent of the loaded ROM):
   `read_save(bytes) -> SaveSummary { game, money, party, fainted }` and
-  `edit_save(bytes, box_fainted, money: Option<u32>) -> Vec<u8>`. The edited save downloads
-  under its original name; bytes after the 128 KB (mGBA's clock data) are kept.
+  `edit_save(bytes, box_fainted, money: Option<u32>) -> Vec<u8>`, for Gen 1, 2 (files under
+  64 KB) and 3 through the `SaveFile` trait in `lib.rs`. The edited save downloads under its
+  original name; bytes after the save data (emulator clock data) are kept.
 
 ## 4. Pipeline and conventions
 
@@ -426,6 +428,16 @@ Gen 1/2/4/5 follow the same order in their own `randomize`.
   at +1), then ranges (end map, ?, pointer) ended by `0xFF`; Gen 2: `MapHeaders` → 9-byte
   headers, landmark at +5 → `LandmarkTableOffset` (pointer at `4 * id + 2`); trainer classes are
   terminator-separated strings (Gen 1: last `TrainerClassNamesOffsets` entry).
+- **Saves (`gbc/save.rs`, offsets from PKHeX `SAV1Offsets`/`SAV2Offsets`/`SAV2.cs`):** a save
+  doesn't name its game, so each layout's checksum is tried (Gen 2's 16-bit ones first) plus a
+  sane party and active box. Gen 1: complement of the byte sum over `0x2598..` at `0x3523`
+  (Japanese `0x3594`); money 3 BCD bytes. Gen 2: 16-bit byte sum from `0x2009`, stored twice,
+  plus a backup copy of that data (Crystal one block, Gold/Silver five pieces); money 24-bit
+  big-endian. Lists: count, species bytes ended by `0xFF` (Gen 2 eggs are `0xFD`), Pokémon,
+  trainer names, nicknames (11 bytes, Japanese 6); party mons 44/48 bytes with HP at 1/`0x22`,
+  box mons the first 33/32; boxes hold 20 (Japanese 30). Fainted Pokémon go into the active
+  box only (the others sit in RAM banks with their own layout); Gen 1 copies the party level
+  to the box level byte, as `_MoveMon` does. Korean Gold/Silver saves aren't read.
 - The global checksum at `0x14E` stays as it was, like in UPR. Recomputing it made a
   randomized French Red detect as English Red, which would write the wrong offsets on a second
   run; real hardware ignores it.
@@ -441,8 +453,8 @@ Done:
   wild Pokémon, legendaries only swap with legendaries.
 - Extras: 999 Rare Candies in the starting PC; a spoiler log per ROM; BPS patches instead of
   ROMs (an Emerald patch is well under 200 KB; checked with a test applier, not an outside tool).
-- Save tools: move fainted party Pokémon into the PC, set the money (also for a start save,
-  which gives every run that start money).
+- Save tools (Gen 1-3): move fainted party Pokémon into the PC, set the money (also for a
+  start save, which gives every run that start money). Gen 1/2 on synthetic saves only.
 - Download: as many ROMs as the user picks (up to 50 for GBA) with consecutive seeds as one
   ZIP, optionally with a copy of a start save per ROM (made before the starter choice, so
   "Continue" starts the next run).
@@ -492,8 +504,7 @@ A feature is only done when it works on every supported version, or the gap is l
    UPR patches nothing either. Not checked in-game.
 4. **Gen 5 gaps:** test on real ROMs first. Missing like Gen 4: Rare Candies, save tools; the
    type words in the starter text; B2W2 Habitat List (UPR doesn't write it either).
-5. **Gen 1/2 gaps:** test on real ROMs first. Missing: save tools (a Game Boy save doesn't say
-   which game it belongs to, so the tools would need the ROM); Crystal's Odd Egg stays vanilla.
+5. **Gen 1/2 gaps:** test on real ROMs and saves first. Crystal's Odd Egg stays vanilla.
    Gen 2 has no Rare Candy option: its PC starts empty (pokecrystal `_ResetWRAM` only clears
    the lists), so there is no item to swap, and adding one means new code.
 

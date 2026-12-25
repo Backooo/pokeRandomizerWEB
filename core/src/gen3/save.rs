@@ -6,6 +6,7 @@
 //! stored rotated, so they are found by ID: 0 = SaveBlock2, 1–4 = SaveBlock1, 5–13 = PC boxes.
 //! The slot with the higher counter is the current save.
 
+use crate::SaveFile;
 use crate::bytes::{read_u16, read_u32};
 
 const SECTOR_SIZE: usize = 0x1000;
@@ -112,10 +113,6 @@ impl Save {
         Ok(Save { bytes, sections, game })
     }
 
-    pub fn into_bytes(self) -> Vec<u8> {
-        self.bytes
-    }
-
     /// File offset of byte `offset` in the data spread over sections `first..`.
     fn position(&self, first_section: usize, offset: usize) -> usize {
         self.sections[first_section + offset / SECTOR_DATA_SIZE] + offset % SECTOR_DATA_SIZE
@@ -143,32 +140,37 @@ impl Save {
         self.game.encryption_key_offset().map_or(0, |o| read_u32(&self.bytes, self.sections[0] + o))
     }
 
-    pub fn money(&self) -> u32 {
-        let raw = self.read(FIRST_SAVEBLOCK1_SECTION, self.game.money_offset(), 4);
-        u32::from_le_bytes(raw.try_into().unwrap()) ^ self.key()
-    }
-
-    pub fn set_money(&mut self, money: u32) {
-        let stored = money.min(MAX_MONEY) ^ self.key();
-        self.write(FIRST_SAVEBLOCK1_SECTION, self.game.money_offset(), &stored.to_le_bytes());
-        self.fix_checksums();
-    }
-
     fn party(&self) -> Vec<Vec<u8>> {
         let count_offset = self.game.party_count_offset();
         let count = (self.read(FIRST_SAVEBLOCK1_SECTION, count_offset, 1)[0] as usize).min(PARTY_SIZE);
         (0..count).map(|i| self.read(FIRST_SAVEBLOCK1_SECTION, count_offset + 4 + i * PARTY_MON_SIZE, PARTY_MON_SIZE)).collect()
     }
+}
 
-    /// Party size and how many of them fainted (eggs never count as fainted).
-    pub fn party_summary(&self) -> (usize, usize) {
+impl SaveFile for Save {
+    fn game(&self) -> &'static str {
+        self.game.name()
+    }
+
+    fn money(&self) -> u32 {
+        let raw = self.read(FIRST_SAVEBLOCK1_SECTION, self.game.money_offset(), 4);
+        u32::from_le_bytes(raw.try_into().unwrap()) ^ self.key()
+    }
+
+    fn set_money(&mut self, money: u32) {
+        let stored = money.min(MAX_MONEY) ^ self.key();
+        self.write(FIRST_SAVEBLOCK1_SECTION, self.game.money_offset(), &stored.to_le_bytes());
+        self.fix_checksums();
+    }
+
+    fn party_summary(&self) -> (usize, usize) {
         let party = self.party();
         (party.len(), party.iter().filter(|mon| is_fainted(mon)).count())
     }
 
     /// Moves every fainted party Pokémon into the first free PC box slots and closes the gaps in
     /// the party. Returns how many were moved. The save stays untouched on error.
-    pub fn box_fainted(&mut self) -> Result<usize, &'static str> {
+    fn box_fainted(&mut self) -> Result<usize, &'static str> {
         let party = self.party();
         let (fainted, alive): (Vec<_>, Vec<_>) = party.into_iter().partition(|mon| is_fainted(mon));
         if fainted.is_empty() {
@@ -196,6 +198,10 @@ impl Save {
         self.write(FIRST_SAVEBLOCK1_SECTION, count_offset, &[alive.len() as u8]);
         self.fix_checksums();
         Ok(fainted.len())
+    }
+
+    fn into_bytes(self: Box<Self>) -> Vec<u8> {
+        self.bytes
     }
 }
 
@@ -280,7 +286,7 @@ mod tests {
             assert_eq!(save.party_summary(), (4, 2));
             assert_eq!(save.box_fainted(), Ok(2));
 
-            let reparsed = Save::parse(save.into_bytes()).expect("checksums must still be valid");
+            let reparsed = Save::parse(save.bytes).expect("checksums must still be valid");
             let party_now = reparsed.party();
             assert_eq!(party_now.len(), 2);
             assert_eq!((party_now[0][0], party_now[1][0]), (2, 3), "survivor and egg move up");
@@ -300,7 +306,7 @@ mod tests {
         }
         let mut save = with_party_on(save, &[party_mon(1, 20, false), party_mon(7, 0, false)]);
         assert_eq!(save.box_fainted(), Ok(1));
-        let reparsed = Save::parse(save.into_bytes()).unwrap();
+        let reparsed = Save::parse(save.bytes).unwrap();
         let expected = party_mon(7, 0, false)[..BOX_MON_SIZE].to_vec();
         assert_eq!(reparsed.read(FIRST_BOX_SECTION, BOXES_OFFSET + 49 * BOX_MON_SIZE, BOX_MON_SIZE), expected);
     }
@@ -328,7 +334,7 @@ mod tests {
         for game_code in [0, 0xDEAD_BEEF] {
             let mut save = Save::parse(blank_save(game_code)).unwrap();
             save.set_money(123_456);
-            let reparsed = Save::parse(save.into_bytes()).unwrap();
+            let reparsed = Save::parse(save.bytes).unwrap();
             assert_eq!(reparsed.money(), 123_456);
         }
     }

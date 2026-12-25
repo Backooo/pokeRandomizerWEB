@@ -341,7 +341,13 @@ Gen 1/2/4/5 follow the same order in their own `randomize`.
   writes English sentences there; we swap only the name (and category) code sequences, taken
   from the ROM's own name lists, so every language works (`nds::text::replace_all`). The file
   is written back uncompressed under its own key and the text NARC rebuilt. HGSS keeps the type
-  word; DP's lake and Pt's Route 201 rival lines (UPR rewrites them in English) stay.
+  word.
+- **Rival lines that name starters** (DP lake string 19, Pt Route 201 string 36: "I'm picking
+  this {rival's starter}!") fill the name at runtime from `SystemVars_GetRivalStarter` /
+  `GetPlayerCounterpartStarter` (pokeplatinum `system_vars.c`): an if/else on Turtwig, Chimchar
+  and Piplup in the ARM9, so they name the vanilla species. UPR replaces the strings with English
+  text instead. A proper fix patches those constants; their compiled form must be found on a
+  real ROM first.
 - **Not done:** Rare Candies, save tools. Checked on synthetic ROM images only.
 
 ## 5c. Gen 5 knowledge (from UPR-FVX `Gen5RomHandler`; unverified on ROMs)
@@ -503,12 +509,15 @@ A feature is only done when it works on every supported version, or the gap is l
      after the first; a real patch changes control flow (Birch's speech is C code, the starter
      choice a Route 101 script), so it needs research and in-emulator testing per version.
 3. **Gen 4 gaps:** test on real ROMs first. Missing: Rare Candies, save tools, HGSS's type word
-   in the starter text, DP's and Pt's rival lines after the first battle.
+   in the starter text, the rival's starter name in DP's and Pt's lines (5b: a code patch), the
+   Pokédex area data after wild randomization (UPR `updatePokedexAreaDataDPPt`/`HGSS`).
    Event Pokémon: per Bulbapedia ("Fateful encounter", "Obedience") Gen 4 has no
    Mew/Deoxys-style disobedience, the flag only gates events (e.g. Shaymin's Flower Paradise);
    UPR patches nothing either. Not checked in-game.
 4. **Gen 5 gaps:** test on real ROMs first. Missing like Gen 4: Rare Candies, save tools; the
-   type words in the starter text; B2W2 Habitat List (UPR doesn't write it either).
+   type words in the starter text; the Pokédex area data (UPR `updatePokedexAreaData`). The
+   B2W2 Habitat List stays: UPR's writer is commented out because the game crashes when a list
+   gets too many entries.
 5. **Gen 1/2 gaps:** test on real ROMs and saves first.
    Gen 2 has no Rare Candy option: its PC starts empty (pokecrystal `_ResetWRAM` only clears
    the lists), so there is no item to swap, and adding one means new code.

@@ -505,9 +505,14 @@ Done:
   symbol files, `pokered.sym`/`pokecrystal.sym`): Red: lab text and starter Pokédex, starter,
   rival team, Route 1 wild Pokémon and levels, 99 Rare Candies in the PC; Crystal: Elm's text
   and sprite, starter, Route 29 daytime wild Pokémon. All matched the spoiler logs.
+- py-desmume (DeSmuME 0.9.12, pip; touch needs `touch_set_pos` every frame): seed-1 Diamond,
+  Platinum, HeartGold, Black and Black 2 boot into the new-game intro. Black was played to the
+  first battle: selection-screen sprites and names, Cheren naming his starter, Bianca's team
+  matched the log; the type word stays vanilla ("The Fire-type Pokémon Metang", roadmap 4).
 
 Not verified:
-- In-game behaviour outside Emerald (U), Red and Crystal (above). No non-English ROM was
+- In-game behaviour beyond the runs above; in Gen 4 nothing past the intro (the DPPt
+  selection-screen code change and HGSS starters untested in-game). No non-English ROM was
   checked at all.
 - The Mew/Deoxys patch in-game (only checked at byte level).
 - The start save in an emulator, and the new download controls in a browser (built and

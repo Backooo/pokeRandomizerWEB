@@ -346,8 +346,7 @@ Gen 1/2/4/5 follow the same order in their own `randomize`.
   this {rival's starter}!") fill the name at runtime from `SystemVars_GetRivalStarter` /
   `GetPlayerCounterpartStarter` (pokeplatinum `system_vars.c`): an if/else on Turtwig, Chimchar
   and Piplup in the ARM9, so they name the vanilla species. UPR replaces the strings with English
-  text instead. A proper fix patches those constants; their compiled form must be found on a
-  real ROM first.
+  text instead. Left as it is (maintainer's decision, 2026-12-25: not worth a code patch).
 - **Not done:** Rare Candies, save tools. Checked on synthetic ROM images only.
 
 ## 5c. Gen 5 knowledge (from UPR-FVX `Gen5RomHandler`; unverified on ROMs)
@@ -509,15 +508,14 @@ A feature is only done when it works on every supported version, or the gap is l
      after the first; a real patch changes control flow (Birch's speech is C code, the starter
      choice a Route 101 script), so it needs research and in-emulator testing per version.
 3. **Gen 4 gaps:** test on real ROMs first. Missing: Rare Candies, save tools, HGSS's type word
-   in the starter text, the rival's starter name in DP's and Pt's lines (5b: a code patch), the
-   Pokédex area data after wild randomization (UPR `updatePokedexAreaDataDPPt`/`HGSS`).
+   in the starter text, the Pokédex area data after wild randomization (UPR `updatePokedexAreaDataDPPt`/`HGSS`).
    Event Pokémon: per Bulbapedia ("Fateful encounter", "Obedience") Gen 4 has no
    Mew/Deoxys-style disobedience, the flag only gates events (e.g. Shaymin's Flower Paradise);
    UPR patches nothing either. Not checked in-game.
 4. **Gen 5 gaps:** test on real ROMs first. Missing like Gen 4: Rare Candies, save tools; the
    type words in the starter text; the Pokédex area data (UPR `updatePokedexAreaData`). The
-   B2W2 Habitat List stays: UPR's writer is commented out because the game crashes when a list
-   gets too many entries.
+   B2W2 Habitat List stays vanilla (decided 2026-12-25): UPR's writer is commented out because
+   the game crashes when a list gets too many entries, and the list is display only.
 5. **Gen 1/2 gaps:** test on real ROMs and saves first.
    Gen 2 has no Rare Candy option: its PC starts empty (pokecrystal `_ResetWRAM` only clears
    the lists), so there is no item to swap, and adding one means new code.

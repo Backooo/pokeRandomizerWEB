@@ -154,6 +154,10 @@ the statics option, appended last so older categories keep their seeds) → fixe
 Gen 1/2/4/5 follow the same order in their own `randomize`.
 
 - Never re-seed per category or per map: that would give every map the same random pattern.
+- Draw with `u32` ranges (`species_pool::draw`): a `usize` range samples a word of the
+  platform's width, so the 32-bit WASM build and 64-bit native tests drew different ROMs for
+  the same seed until 2026-12-25 (the shipped WASM output never changed).
+  `known_seeds_keep_their_output` pins the values the WASM build gives.
 - Same seed + same options must always produce the same ROM.
 - **Append new randomizers after the existing ones**, so existing categories keep their
   results for a given seed.
@@ -163,7 +167,8 @@ Gen 1/2/4/5 follow the same order in their own `randomize`.
   these options on, the draw is exactly the old `species[rng.gen_range(0..len)]` (tested).
 - `known_seeds_keep_their_output` pins the Emerald (U) output hash for four seeds, the last
   with unique wild Pokémon, similar strength and legendary swaps on. A pure refactor must keep it;
-  an intended change updates it in the same commit (the Gen 3 roamers did, 2026-12-24).
+  an intended change updates it in the same commit (the Gen 3 roamers did, 2026-12-24; the
+  `u32` draw on 2026-12-25 only moved the native values onto the WASM ones).
 - Patches that change data the game needs return `Err` when the bytes aren't what the ini or
   the pattern promises. Cosmetic patches (starter texts, the Gen 1 starter Pokédex, selection
   screens) skip silently instead: a wrong name is only cosmetic, a wrong write is a bug.

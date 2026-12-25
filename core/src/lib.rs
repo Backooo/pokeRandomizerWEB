@@ -413,7 +413,8 @@ mod tests {
                 format!("{:08X}", hash(&randomize_rom(rom.clone(), seed, options).unwrap()))
             })
             .collect();
-        assert_eq!(outputs, ["34C4D01D", "5D77B83C", "F5EA0E6B", "4210C32A"]);
+        // the WASM build gives the same (checked with Node on 2026-12-25)
+        assert_eq!(outputs, ["E2F7E065", "7E3BE290", "F0C5BDD5", "74601CAF"]);
     }
 
     /// Every ROM in `roms/` (any name; earlier outputs are skipped) must randomize with every

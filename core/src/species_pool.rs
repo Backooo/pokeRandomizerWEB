@@ -60,12 +60,12 @@ impl SpeciesPool {
     fn pick_among(&self, candidates: &[u16], original: u16, rng: &mut StdRng) -> u16 {
         // with no strength to match, this is the exact draw the randomizers always made, so seeds stay stable
         let Some(totals) = &self.base_stat_totals else {
-            return candidates[rng.gen_range(0..candidates.len())];
+            return draw(candidates, rng);
         };
         let total = |species: u16| totals.get(species as usize).copied().unwrap_or(0) as i32;
         let target = total(original);
         if target == 0 {
-            return candidates[rng.gen_range(0..candidates.len())]; // e.g. an empty placeholder slot
+            return draw(candidates, rng); // e.g. an empty placeholder slot
         }
 
         let wanted = MIN_SIMILAR_CANDIDATES.min(candidates.len());
@@ -74,11 +74,17 @@ impl SpeciesPool {
             let similar: Vec<u16> =
                 candidates.iter().copied().filter(|&s| (total(s) - target).abs() <= window).collect();
             if similar.len() >= wanted {
-                return similar[rng.gen_range(0..similar.len())];
+                return draw(&similar, rng);
             }
             window += (target / 20).max(1);
         }
     }
+}
+
+/// One uniform draw. The range is `u32` because a `usize` range samples a word of the platform's
+/// width: the 32-bit WASM build and 64-bit native tests would draw different species.
+fn draw(items: &[u16], rng: &mut StdRng) -> u16 {
+    items[rng.gen_range(0..items.len() as u32) as usize]
 }
 
 #[cfg(test)]
@@ -94,7 +100,7 @@ mod tests {
         let mut rng_old = StdRng::seed_from_u64(9);
 
         for original in 0..200u16 {
-            let old = species[rng_old.gen_range(0..species.len())];
+            let old = species[rng_old.gen_range(0..species.len() as u32) as usize];
             assert_eq!(pool.pick(original, &mut rng_pool), old, "seeds must keep giving the same species");
         }
     }

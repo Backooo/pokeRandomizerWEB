@@ -34,7 +34,8 @@ is no server. An open-source release is planned.
   `gen4_offsets.ini`: Diamond, Pearl, Platinum, HeartGold, SoulSilver) and Gen 5 (all 28 of
   `gen5_offsets.ini`: Black, White, Black 2, White 2). Gen 1, 2, 4 and 5 are built from
   UPR-FVX's layouts; since 2026-12-25 every randomizer and patch runs against the US ROMs of
-  all generations (section 3, Tests), but nothing outside Gen 3 was played in an emulator yet.
+  all generations (section 3, Tests), and one US ROM of each of their game pairs was played
+  by script through the starter choice (section 6).
   The remaining gaps are in section 7.
 
 ## 2. Hard constraints
@@ -502,18 +503,26 @@ Done:
   Corner prizes, first trainers).
 
 - Played by script in PyBoy (seed-1 ROMs from the WASM build, RAM addresses from pret's
-  symbol files, `pokered.sym`/`pokecrystal.sym`): Red: lab text and starter Pokédex, starter,
-  rival team, Route 1 wild Pokémon and levels, 99 Rare Candies in the PC; Crystal: Elm's text
-  and sprite, starter, Route 29 daytime wild Pokémon. All matched the spoiler logs.
+  symbol files, `pokered.sym`/`pokecrystal.sym`/`pokegold.sym`/`pokeyellow.sym`): Red: lab
+  text and starter Pokédex, starter, rival team, Route 1 wild Pokémon and levels, 99 Rare
+  Candies in the PC; Yellow: Oak's gift (Dratini instead of Pikachu), rival team, leaving the
+  lab, 99 Rare Candies; Crystal: Elm's text and sprite, starter, Route 29 daytime wild Pokémon;
+  Gold: Elm's text and sprite for all three balls, starter. All matched the spoiler logs.
 - py-desmume (DeSmuME 0.9.12, pip; touch needs `touch_set_pos` every frame): seed-1 Diamond,
   Platinum, HeartGold, Black and Black 2 boot into the new-game intro. Black was played to the
   first battle: selection-screen sprites and names, Cheren naming his starter, Bianca's team
   matched the log; the type word stays vanilla ("The Fire-type Pokémon Metang", roadmap 4).
+  Diamond and Platinum: the briefcase screen (with the patched code) shows all three new
+  starters with sprite, name and Pokédex category; Diamond's Starly battle is the static's
+  species, Platinum's first rival battle (Route 201) uses the right team variant. HeartGold:
+  Elm's machine shows all three new starters (name and sprite; the type word stays vanilla,
+  roadmap 3), the chosen one is received.
 
 Not verified:
-- In-game behaviour beyond the runs above; in Gen 4 nothing past the intro (the DPPt
-  selection-screen code change and HGSS starters untested in-game). No non-English ROM was
-  checked at all.
+- In-game behaviour beyond the runs above: the DP (Route 203) and HGSS (Cherrygrove) rival
+  checks, Silver, everything past the first battles. No GBA game was played by script (no
+  scriptable GBA emulator here), so FireRed/LeafGreen are checked at byte level only. No
+  non-English ROM was checked at all.
 - The Mew/Deoxys patch in-game (only checked at byte level).
 - The start save in an emulator, and the new download controls in a browser (built and
   type-checked only). The ZIP itself was extracted with `Expand-Archive` and `tar`.

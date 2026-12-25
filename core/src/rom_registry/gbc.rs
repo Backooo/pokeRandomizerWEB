@@ -43,6 +43,9 @@ pub struct GbcRomInfo {
     pub statics: Vec<(String, Vec<usize>)>,
     /// Gen 2 Game Corner prizes: species byte offsets, the last one is the prize menu's name text.
     pub game_corner: Vec<Vec<usize>>,
+    /// Crystal's Odd Eggs: where the first one starts and the size of each (a nicknamed party
+    /// Pokémon). Japanese Crystal has no entry.
+    pub odd_eggs: Option<(usize, usize)>,
     /// `ExtraTableFile`: the character table on top of the Japanese one (none in Japanese games).
     pub text_table: Option<String>,
     /// Gen 1 `MapNameTableOffset`; Gen 2 map names go through `MapHeaders` to the landmarks.
@@ -117,6 +120,7 @@ fn parse_rom_info(section: &str, content: &str, generation: u8) -> Option<GbcRom
         pc_potion: hex("PCPotionOffset").filter(|&o| o != 0),
         statics: species_lists("StaticPokemon{}="),
         game_corner: species_lists("StaticPokemonGameCorner{}=").into_iter().map(|(_, o)| o).filter(|offsets| offsets.len() > 1).collect(),
+        odd_eggs: hex("StaticPokemonOddEggOffset").zip(hex("StaticPokemonOddEggDataSize")),
         text_table: parse_field(content, "ExtraTableFile").filter(|&t| t != "none").map(str::to_string),
         map_names: hex("MapNameTableOffset").unwrap_or(0),
         map_headers: hex("MapHeaders").unwrap_or(0),

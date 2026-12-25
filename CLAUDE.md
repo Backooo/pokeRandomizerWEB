@@ -143,7 +143,7 @@ Public WASM API:
 `read_valid_species()` → `SpeciesPool` (with base stat totals if `similar_strength`).
 `randomize` (once per ROM): create **one** `StdRng::seed_from_u64(seed)` → pass the same
 `&mut rng` through every enabled randomizer in this order: wild encounters, starters, static
-encounters, trainers (then Mossdeep Steven) → roamers and Gen 2 Game Corner prizes (both under
+encounters, trainers (then Mossdeep Steven) → roamers, Gen 2 Game Corner prizes and the Odd Egg (all under
 the statics option, appended last so older categories keep their seeds) → fixed patches
 (Mew/Deoxys obedience when wild, starters or statics are on; Rare Candies) → return the ROM.
 Gen 1/2/4/5 follow the same order in their own `randomize`.
@@ -409,9 +409,14 @@ Gen 1/2/4/5 follow the same order in their own `randomize`.
 - **Trainers:** per-class pointers (`TrainerDataClassCounts` trainers each, back to back).
   Gen 1: level then species list, or `0xFF` then (level, species); ends with `0`. Gen 2: name
   ended by `0x50`, kind (2 items, 1 moves), (level, species, [item], [4 moves]) ended by `0xFF`.
-- **Statics:** species bytes at every `StaticPokemon{}` offset. Not touched: Crystal's Odd Egg
-  (needs movesets), Gen 1's ghost Marowak. Gen 2 statics clear the three always-flee lists at
+- **Statics:** species bytes at every `StaticPokemon{}` offset. Not touched: Gen 1's ghost
+  Marowak. Gen 2 statics clear the three always-flee lists at
   `FleeingDataOffset` (`+0`, `+0xE`, `+0x17`), as UPR does.
+- **Odd Egg (Crystal, `StaticPokemonOddEggOffset`, 14 × 0x3B bytes: party struct + nickname,
+  pairs of normal and shiny):** drawn after the Game Corner, 14 picks as in UPR. The level byte
+  (`+31`) must be 5, else `Err`. Hatching recomputes stats but not experience, so `+8` (3 bytes,
+  big-endian) gets the new species' level-5 experience (growth rate at base stats `+0x16`).
+  Moves stay (UPR gives the new species its level-5 moves plus Dizzy Punch).
 - **Gen 2 Game Corner:** `StaticPokemonGameCorner{}` species offsets, the last one is the prize
   menu's name (`GameCornerPokemonNameLength` bytes, padded with spaces `0x7F`); drawn after the
   trainers. Sections with their own statics list no prizes.
@@ -462,7 +467,7 @@ Done:
 - Roamers in every generation that has them (Gen 3 RSE and US FRLG, Gen 4, Black/White).
 - Spoiler logs for every generation.
 - Gen 1/2: wild encounters (incl. fishing, Gen 2 headbutt and Bug Contest), starters (lab
-  text, Gen 1 starter Pokédex), statics, Gen 2 Game Corner prizes, trainers; Gen 1 Rare Candies;
+  text, Gen 1 starter Pokédex), statics, Gen 2 Game Corner prizes, Crystal's Odd Egg, trainers; Gen 1 Rare Candies;
   all rules; batch, BPS, start save.
 - Gen 4: wild encounters (incl. HGSS headbutt/Bug Contest, DPPt honey trees/Trophy
   Garden/Great Marsh/Feebas), starters (rival and tag battle checks, DPPt selection screen),
@@ -504,7 +509,7 @@ A feature is only done when it works on every supported version, or the gap is l
    UPR patches nothing either. Not checked in-game.
 4. **Gen 5 gaps:** test on real ROMs first. Missing like Gen 4: Rare Candies, save tools; the
    type words in the starter text; B2W2 Habitat List (UPR doesn't write it either).
-5. **Gen 1/2 gaps:** test on real ROMs and saves first. Crystal's Odd Egg stays vanilla.
+5. **Gen 1/2 gaps:** test on real ROMs and saves first.
    Gen 2 has no Rare Candy option: its PC starts empty (pokecrystal `_ResetWRAM` only clears
    the lists), so there is no item to swap, and adding one means new code.
 

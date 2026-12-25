@@ -135,6 +135,10 @@ pub fn spoiler_log(rom: &[u8], info: &GbcRomInfo, title: &str) -> String {
         let prizes: Vec<String> = info.game_corner.iter().map(|offsets| names.species_at(offsets[0])).collect();
         let _ = writeln!(log, "\nGAME CORNER PRIZES\n  {}", prizes.join(", "));
     }
+    if let Some((first, size)) = info.odd_eggs {
+        let eggs: Vec<String> = (0..super::ODD_EGGS).map(|i| names.species_at(first + i * size)).collect();
+        let _ = writeln!(log, "\nODD EGG (the second of each pair is shiny)\n  {}", eggs.join(", "));
+    }
 
     let _ = writeln!(log, "\nTRAINERS");
     match trainers(rom, info) {

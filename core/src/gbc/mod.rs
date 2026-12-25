@@ -330,6 +330,33 @@ fn write_prize_name(rom: &mut [u8], info: &GbcRomInfo, species: u8, at: usize) -
     Ok(())
 }
 
+pub const ODD_EGGS: usize = 14;
+const MON_EXP: usize = 8;
+const MON_LEVEL: usize = 31;
+const ODD_EGG_LEVEL: u8 = 5;
+const BASE_GROWTH_RATE: usize = 0x16;
+/// Experience at level 5 per growth rate (pokecrystal `GrowthRates`: a/b·n³ + c·n² + d·n − e).
+const LEVEL_5_EXP: [u32; 6] = [125, 313, 523, 135, 100, 156];
+
+/// Crystal's 14 Odd Eggs (7 babies, each also shiny) each get a species, as in UPR. Hatching
+/// recomputes the stats (pokecrystal `HatchEggs`) but not the experience, so that follows the new
+/// species' growth rate: with too little, the first battle would lower the level. Moves stay,
+/// like everywhere else here (UPR gives the new species its own).
+fn randomize_odd_eggs(rom: &mut [u8], info: &GbcRomInfo, (first, size): (usize, usize), pool: &SpeciesPool, rng: &mut StdRng) -> Result<(), String> {
+    for i in 0..ODD_EGGS {
+        let egg = first + i * size;
+        if rom.get(egg + MON_LEVEL) != Some(&ODD_EGG_LEVEL) {
+            return Err("An Odd Egg isn't where the ini says.".into());
+        }
+        let species = pool.pick(rom[egg] as u16, rng) as u8;
+        let growth_rate = byte(rom, info.stats + (species as usize - 1) * 0x20 + BASE_GROWTH_RATE)?;
+        let exp = *LEVEL_5_EXP.get(growth_rate as usize).ok_or("A Pokémon has an unknown growth rate.")?;
+        rom[egg] = species;
+        rom[egg + MON_EXP..egg + MON_EXP + 3].copy_from_slice(&exp.to_be_bytes()[1..]);
+    }
+    Ok(())
+}
+
 pub fn randomize(mut rom: Vec<u8>, seed: u64, options: &Options, info: &GbcRomInfo, pool: &SpeciesPool) -> Result<Vec<u8>, String> {
     let mut rng = StdRng::seed_from_u64(seed);
     let pick_byte = |rom: &[u8], offset: usize, rng: &mut StdRng| -> Result<u8, String> { Ok(pool.pick(byte(rom, offset)? as u16, rng) as u8) };
@@ -394,6 +421,9 @@ pub fn randomize(mut rom: Vec<u8>, seed: u64, options: &Options, info: &GbcRomIn
             }
             write_prize_name(&mut rom, info, species, name)?;
         }
+        if let Some(odd_eggs) = info.odd_eggs {
+            randomize_odd_eggs(&mut rom, info, odd_eggs, pool, &mut rng)?;
+        }
     }
     if options.rare_candies_in_pc
         && let Some(item) = info.pc_potion
@@ -436,6 +466,33 @@ mod tests {
         assert_eq!(&rom[at..at + 11], &[0x8F, 0x88, 0x8A, 0x80, 0x82, 0x87, 0x94, TEXT_SPACE, TEXT_SPACE, TEXT_SPACE, TEXT_SPACE]);
         rom[at + 3] = TEXT_END;
         assert!(write_prize_name(&mut rom, info, 25, at).is_err(), "a terminator means the offset is wrong");
+    }
+
+    #[test]
+    fn odd_eggs_hatch_into_the_new_species_with_its_level_5_experience() {
+        let info = crate::rom_registry::gbc::lookup_rom(&{
+            let mut header = vec![0u8; 0x150];
+            header[0x13F..0x143].copy_from_slice(b"BYTE"); // Crystal
+            header[0x14A] = 1;
+            header
+        })
+        .unwrap();
+        let (first, size) = info.odd_eggs.unwrap();
+        let mut rom = vec![0u8; 0x200000];
+        for i in 0..ODD_EGGS {
+            rom[first + i * size] = 172; // Pichu
+            rom[first + i * size + MON_LEVEL] = ODD_EGG_LEVEL;
+        }
+        rom[info.stats + (74 - 1) * 0x20 + BASE_GROWTH_RATE] = 3; // Geodude: medium slow
+        let geodude_only = SpeciesPool::uniform(vec![74]);
+        randomize_odd_eggs(&mut rom, info, (first, size), &geodude_only, &mut StdRng::seed_from_u64(1)).unwrap();
+        for i in 0..ODD_EGGS {
+            let egg = first + i * size;
+            assert_eq!(rom[egg], 74);
+            assert_eq!(rom[egg + MON_EXP..egg + MON_EXP + 3], [0, 0, 135]);
+        }
+        rom[first + size + MON_LEVEL] = 6;
+        assert!(randomize_odd_eggs(&mut rom, info, (first, size), &geodude_only, &mut StdRng::seed_from_u64(1)).is_err());
     }
 
     #[test]

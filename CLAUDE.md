@@ -455,9 +455,12 @@ Gen 1/2/4/5 follow the same order in their own `randomize`.
   plus a backup copy of that data (Crystal one block, Gold/Silver five pieces); money 24-bit
   big-endian. Lists: count, species bytes ended by `0xFF` (Gen 2 eggs are `0xFD`), Pokémon,
   trainer names, nicknames (11 bytes, Japanese 6); party mons 44/48 bytes with HP at 1/`0x22`,
-  box mons the first 33/32; boxes hold 20 (Japanese 30). Fainted Pokémon go into the active
-  box only (the others sit in RAM banks with their own layout); Gen 1 copies the party level
-  to the box level byte, as `_MoveMon` does. Korean Gold/Silver saves aren't read.
+  box mons the first 33/32; boxes hold 20 (Japanese 30). Fainted Pokémon go into the current
+  box. Gen 1 loads it from the active box copy (pokered `LoadSAV`). Gen 2 loads it at Continue from
+  its slot in banks 2/3 (pokecrystal `LoadBox`: box `wCurBox`, 7 slots per bank, Japanese 6,
+  list size + 2 apart), overwriting the active copy, so the slot is written and copied there.
+  Writing only the active copy lost the Pokémon (found in the emulator). Gen 1 copies the party
+  level to the box level byte, as `_MoveMon` does. Korean Gold/Silver saves aren't read.
 - The global checksum at `0x14E` stays as it was, like in UPR. Recomputing it made a
   randomized French Red detect as English Red, which would write the wrong offsets on a second
   run; real hardware ignores it.
@@ -474,7 +477,9 @@ Done:
 - Extras: 999 Rare Candies in the starting PC; a spoiler log per ROM; BPS patches instead of
   ROMs (an Emerald patch is well under 200 KB; checked with a test applier, not an outside tool).
 - Save tools (Gen 1-3): move fainted party Pokémon into the PC, set the money (also for a
-  start save, which gives every run that start money). Gen 1/2 on synthetic saves only.
+  start save, which gives every run that start money). Gen 1 and 2 checked on real Red and
+  Crystal saves in an emulator (Crystal also through its backup copy); Gold/Silver and the
+  Japanese layouts on synthetic saves only.
 - Download: as many ROMs as the user picks (up to 50 for GBA) with consecutive seeds as one
   ZIP, optionally with a copy of a start save per ROM (made before the starter choice, so
   "Continue" starts the next run).
@@ -496,9 +501,14 @@ Done:
   everything off → ROM unchanged). The vanilla logs match the games (Route 1, Odd Eggs, Game
   Corner prizes, first trainers).
 
+- Played by script in PyBoy (seed-1 ROMs from the WASM build, RAM addresses from pret's
+  symbol files, `pokered.sym`/`pokecrystal.sym`): Red: lab text and starter Pokédex, starter,
+  rival team, Route 1 wild Pokémon and levels, 99 Rare Candies in the PC; Crystal: Elm's text
+  and sprite, starter, Route 29 daytime wild Pokémon. All matched the spoiler logs.
+
 Not verified:
-- In-game behaviour outside Emerald (U): nothing else was played in an emulator yet. No
-  non-English ROM was checked at all.
+- In-game behaviour outside Emerald (U), Red and Crystal (above). No non-English ROM was
+  checked at all.
 - The Mew/Deoxys patch in-game (only checked at byte level).
 - The start save in an emulator, and the new download controls in a browser (built and
   type-checked only). The ZIP itself was extracted with `Expand-Archive` and `tar`.
@@ -528,8 +538,8 @@ A feature is only done when it works on every supported version, or the gap is l
    type words in the starter text; the Pokédex area data (UPR `updatePokedexAreaData`). The
    B2W2 Habitat List stays vanilla (decided 2026-12-25): UPR's writer is commented out because
    the game crashes when a list gets too many entries, and the list is display only.
-5. **Gen 1/2 gaps:** play-test in an emulator and check the save tools on real saves first.
-   Gen 2 has no Rare Candy option: its PC starts empty (pokecrystal `_ResetWRAM` only clears
+5. **Gen 1/2 gaps:** Red and Crystal were played up to the first route (section 6); Yellow,
+   Gold/Silver and later parts (trainers, statics, the Odd Egg, Game Corner) not. Gen 2 has no Rare Candy option: its PC starts empty (pokecrystal `_ResetWRAM` only clears
    the lists), so there is no item to swap, and adding one means new code.
 
 Manual verification trick: in mGBA's memory viewer, a file offset `X` appears at address

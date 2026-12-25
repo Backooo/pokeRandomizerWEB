@@ -22,8 +22,11 @@ struct Layout {
     japanese: bool,
     money: usize,
     party: usize,
-    /// The active box; the other boxes live in other RAM banks.
+    /// The active box. Gen 1 loads it from here; Gen 2 keeps only a working copy here and
+    /// loads the box from its slot in RAM banks 2 and 3 (pokecrystal `LoadBox`).
     current_box: usize,
+    /// Gen 2: the current box number (`wCurBox`), which picks that slot.
+    box_number: Option<usize>,
     /// Gen 1 stores the complement of the byte sum once, Gen 2 the 16-bit sum twice.
     checksummed: Range<usize>,
     checksums: &'static [usize],
@@ -39,6 +42,7 @@ const LAYOUTS: [Layout; 6] = [
         money: 0x23DB,
         party: 0x288A,
         current_box: 0x2D6C,
+        box_number: Some(0x2724),
         checksummed: 0x2009..0x2D69,
         checksums: &[0x2D69, 0x7E6D],
         backup: &[
@@ -56,6 +60,7 @@ const LAYOUTS: [Layout; 6] = [
         money: 0x23DC,
         party: 0x2865,
         current_box: 0x2D10,
+        box_number: Some(0x2700),
         checksummed: 0x2009..0x2B83,
         checksums: &[0x2D0D, 0x1F0D],
         backup: &[(0x2009, 0x2B83, 0x1209)],
@@ -67,6 +72,7 @@ const LAYOUTS: [Layout; 6] = [
         money: 0x23BC,
         party: 0x283E,
         current_box: 0x2D10,
+        box_number: Some(0x2705),
         checksummed: 0x2009..0x2C8C,
         checksums: &[0x2D0D, 0x7F0D],
         backup: &[(0x2009, 0x2C8C, 0x7209)],
@@ -78,6 +84,7 @@ const LAYOUTS: [Layout; 6] = [
         money: 0x23BE,
         party: 0x281A,
         current_box: 0x2D10,
+        box_number: Some(0x26E2),
         checksummed: 0x2009..0x2AE3,
         checksums: &[0x2D0D, 0x7F0D],
         backup: &[(0x2009, 0x2AE3, 0x7209)],
@@ -89,6 +96,7 @@ const LAYOUTS: [Layout; 6] = [
         money: 0x25F3,
         party: 0x2F2C,
         current_box: 0x30C0,
+        box_number: None,
         checksummed: 0x2598..0x3523,
         checksums: &[0x3523],
         backup: &[],
@@ -100,6 +108,7 @@ const LAYOUTS: [Layout; 6] = [
         money: 0x25EE,
         party: 0x2ED5,
         current_box: 0x302D,
+        box_number: None,
         checksummed: 0x2598..0x3594,
         checksums: &[0x3594],
         backup: &[],
@@ -133,6 +142,10 @@ impl List {
 
     fn nickname(&self, i: usize) -> usize {
         self.trainer_name(self.capacity) + i * self.name_len
+    }
+
+    fn len(&self) -> usize {
+        self.nickname(self.capacity) - self.start
     }
 
     fn count(&self, bytes: &[u8]) -> usize {
@@ -174,9 +187,18 @@ impl Layout {
         List { start: self.party, capacity: PARTY_SIZE, mon_size: if self.gen1 { 44 } else { 48 }, name_len: self.name_len() }
     }
 
-    fn current_box(&self) -> List {
+    /// The box the game loads as the current one (see `current_box`).
+    fn current_box(&self, bytes: &[u8]) -> List {
         let capacity = if self.japanese { 30 } else { 20 };
-        List { start: self.current_box, capacity, mon_size: if self.gen1 { 33 } else { 32 }, name_len: self.name_len() }
+        let mut list = List { start: self.current_box, capacity, mon_size: if self.gen1 { 33 } else { 32 }, name_len: self.name_len() };
+        if let Some(number) = self.box_number {
+            // PKHeX `SAV2.GetBoxRawDataOffset`; an invalid number means box 1, as in `GetBoxAddress`
+            let (boxes, in_bank_2) = if self.japanese { (9, 6) } else { (14, 7) };
+            let number = Some(bytes[number] as usize).filter(|&n| n < boxes).unwrap_or(0);
+            let stride = list.len() + 2;
+            list.start = if number < in_bank_2 { 0x4000 + number * stride } else { 0x6000 + (number - in_bank_2) * stride };
+        }
+        list
     }
 
     fn sum(&self, bytes: &[u8]) -> u16 {
@@ -187,7 +209,7 @@ impl Layout {
         let sum = self.sum(bytes);
         let stored = self.checksums[0];
         let checksum_ok = if self.gen1 { bytes[stored] == !(sum as u8) } else { u16::from_le_bytes([bytes[stored], bytes[stored + 1]]) == sum };
-        checksum_ok && self.party().is_valid(bytes) && self.current_box().is_valid(bytes)
+        checksum_ok && self.party().is_valid(bytes) && self.current_box(bytes).is_valid(bytes)
     }
 
     fn is_fainted(&self, (species, mon, ..): &Entry) -> bool {
@@ -257,10 +279,9 @@ impl SaveFile for Save {
         (party.len(), party.iter().filter(|entry| self.layout.is_fainted(entry)).count())
     }
 
-    /// Moves every fainted party Pokémon into the active PC box (the others sit in RAM banks the
-    /// game swaps in itself). The save stays untouched on error.
+    /// Moves every fainted party Pokémon into the current PC box. The save stays untouched on error.
     fn box_fainted(&mut self) -> Result<usize, &'static str> {
-        let (party, current_box) = (self.layout.party(), self.layout.current_box());
+        let (party, current_box) = (self.layout.party(), self.layout.current_box(&self.bytes));
         let (fainted, alive): (Vec<_>, Vec<_>) = party.entries(&self.bytes).into_iter().partition(|entry| self.layout.is_fainted(entry));
         if fainted.is_empty() {
             return Ok(0);
@@ -279,6 +300,8 @@ impl SaveFile for Save {
             boxed.push((species, mon, trainer_name, nickname));
         }
         current_box.write(&mut self.bytes, &boxed);
+        // Gen 2's working copy follows, as the game's own save does (pokecrystal `SaveBox`)
+        self.bytes.copy_within(current_box.start..current_box.start + current_box.len(), self.layout.current_box);
         party.write(&mut self.bytes, &alive);
         self.fix_checksums();
         Ok(fainted.len())
@@ -310,7 +333,7 @@ mod tests {
             })
             .collect();
         list.write(&mut save.bytes, &entries);
-        layout.current_box().write(&mut save.bytes, &[]);
+        layout.current_box(&save.bytes).write(&mut save.bytes, &[]);
         save.fix_checksums();
         save
     }
@@ -336,7 +359,8 @@ mod tests {
             let party = layout.party().entries(&save.bytes);
             assert_eq!(party.len(), 1);
             assert_eq!((party[0].0, party[0].2[0], party[0].3[0]), (2, 0x81, 0x91));
-            let boxed = layout.current_box().entries(&save.bytes);
+            let current_box = layout.current_box(&save.bytes);
+            let boxed = current_box.entries(&save.bytes);
             assert_eq!(boxed.iter().map(|entry| (entry.0, entry.2[0], entry.3[0])).collect::<Vec<_>>(), [(1, 0x80, 0x90), (3, 0x82, 0x92)]);
             if layout.gen1 {
                 assert_eq!(boxed[1].1[GEN1_BOX_LEVEL], 9, "the box level follows the party level");
@@ -344,6 +368,23 @@ mod tests {
             for &(start, end, destination) in layout.backup {
                 assert_eq!(save.bytes[start..end], save.bytes[destination..destination + end - start], "the backup copy follows");
             }
+            let copy = layout.current_box;
+            assert_eq!(save.bytes[current_box.start..][..current_box.len()], save.bytes[copy..copy + current_box.len()], "the working copy follows");
+        }
+    }
+
+    #[test]
+    fn gen_2_boxes_go_into_the_slot_the_game_loads() {
+        // Crystal box 10 is the third slot in bank 3; box 1 when the number is out of range
+        for (number, slot) in [(9, 0x6000 + 2 * 0x450), (14, 0x4000)] {
+            let crystal = &LAYOUTS[1];
+            let mut save = save_with_party(crystal, &[(152, 0, 5), (155, 20, 5)]);
+            save.bytes[0x2700] = number;
+            crystal.current_box(&save.bytes).write(&mut save.bytes, &[]);
+            save.fix_checksums();
+            assert_eq!(save.box_fainted(), Ok(1));
+            assert_eq!(save.bytes[slot..slot + 2], [1, 152]);
+            assert_eq!(save.bytes[0x2D10..0x2D12], [1, 152]);
         }
     }
 
@@ -353,7 +394,7 @@ mod tests {
         let mut save = save_with_party(crystal, &[(EGG, 0, 5), (152, 0, 5), (155, 20, 5)]);
         assert_eq!(save.party_summary(), (3, 1));
         let full = vec![(1, vec![0; 32], vec![0; 11], vec![0; 11]); 20];
-        crystal.current_box().write(&mut save.bytes, &full);
+        crystal.current_box(&save.bytes).write(&mut save.bytes, &full);
         let before = save.bytes.clone();
         assert!(save.box_fainted().is_err());
         assert_eq!(save.bytes, before);

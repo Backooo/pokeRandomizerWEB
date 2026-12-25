@@ -277,8 +277,9 @@ Gen 1/2/4/5 follow the same order in their own `randomize`.
   is a `u16` at `+86`, the egg flag is bit 2 of byte `+19`. Checked on real Emerald saves
   (money 3000 before the starter); party editing is tested on synthetic saves only.
 - **New-game PC items:** `PCPotionOffset` points at the PC item list: `item_id u16`,
-  `quantity u16` slots ending with `{0, 0}`. Vanilla is Potion (13) × 1. A PC slot holds
-  up to 999. Checked on Emerald (U) and Sapphire (U).
+  `quantity u16` slots ending with `{0, 0}`. Vanilla is Potion (13) × 1 in every Gen 3 game,
+  so the patch returns `Err` for anything else. A PC slot holds up to 999. Checked on the five
+  US ROMs; FireRed (U) in the emulator.
 - **ini sections:** most language/revision sections use `CopyFrom` (e.g. `Ruby (E)` →
   `Ruby (U)`); `ini::resolve_copy_from` fills missing keys from the parent chain. As in UPR,
   list keys (`...{}`, `...[]`) are inherited only when the child sets their flag:
@@ -517,13 +518,19 @@ Done:
   species, Platinum's first rival battle (Route 201) uses the right team variant. HeartGold:
   Elm's machine shows all three new starters (name and sprite; the type word stays vanilla,
   roadmap 3), the chosen one is received.
+- libretro.py (pip) with the mGBA libretro core (headless; EWRAM through the core's memory
+  maps, party species decrypted as in pret's `GetMonData`): FireRed (U) seed 1: each ball
+  shows its new starter's sprite (Oak still names the vanilla one, roadmap 1), the rival takes
+  the next starter and battles with the matching team variant, Route 1 wild Pokémon and levels,
+  999 Rare Candies in the PC. Mew obedience: with the party Pokémon's species set to Mew, it
+  loafs around and turns away in vanilla FireRed and obeys in the randomized ROM.
 
 Not verified:
 - In-game behaviour beyond the runs above: the DP (Route 203) and HGSS (Cherrygrove) rival
-  checks, Silver, everything past the first battles. No GBA game was played by script (no
-  scriptable GBA emulator here), so FireRed/LeafGreen are checked at byte level only. No
-  non-English ROM was checked at all.
-- The Mew/Deoxys patch in-game (only checked at byte level).
+  checks, Silver, Ruby/Sapphire/Emerald/LeafGreen by script, the FRLG Kanto Dex evolution
+  patch and roamers in-game, everything past the first battles. No non-English ROM was checked
+  at all.
+- The Mew/Deoxys patch in Emerald in-game (FireRed only; same signature and change).
 - The start save in an emulator, and the new download controls in a browser (built and
   type-checked only). The ZIP itself was extracted with `Expand-Archive` and `tar`.
 

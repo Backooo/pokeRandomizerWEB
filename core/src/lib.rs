@@ -317,7 +317,7 @@ fn prepare(rom: &[u8], options: &Options) -> Result<(Game, SpeciesPool), String>
 fn randomize(rom: Vec<u8>, seed: u64, options: &Options, game: Game, pool: &SpeciesPool) -> Result<Vec<u8>, String> {
     match game {
         Game::Gbc(info) => gbc::randomize(rom, seed, options, info, pool),
-        Game::Gen3(info) => Ok(randomize_gen3(rom, seed, options, info, pool)),
+        Game::Gen3(info) => randomize_gen3(rom, seed, options, info, pool),
         Game::Gen4(info) => gen4::randomize(rom, seed, options, info, pool),
         Game::Gen5(info) => gen5::randomize(rom, seed, options, info, pool),
     }
@@ -343,7 +343,7 @@ fn gen3_pool(rom: &[u8], rom_info: &RomInfo, options: &Options) -> Result<Specie
     Ok(SpeciesPool::new(species, base_stat_totals, legendaries))
 }
 
-fn randomize_gen3(mut rom: Vec<u8>, seed: u64, options: &Options, rom_info: &RomInfo, pool: &SpeciesPool) -> Vec<u8> {
+fn randomize_gen3(mut rom: Vec<u8>, seed: u64, options: &Options, rom_info: &RomInfo, pool: &SpeciesPool) -> Result<Vec<u8>, String> {
     let mut rng = StdRng::seed_from_u64(seed);
     if options.randomize_wild_pokemon {
         let tables = encounter_tables(&rom, rom_info.wild_pokemon_table_offset as usize);
@@ -381,9 +381,9 @@ fn randomize_gen3(mut rom: Vec<u8>, seed: u64, options: &Options, rom_info: &Rom
         }
     }
     if options.rare_candies_in_pc {
-        give_rare_candies(&mut rom, rom_info.pc_potion_offset as usize);
+        give_rare_candies(&mut rom, rom_info.pc_potion_offset as usize)?;
     }
-    rom
+    Ok(rom)
 }
 
 #[cfg(test)]
@@ -618,7 +618,7 @@ mod tests {
         let steven_offset = info.mossdeep_steven_offset.expect("Emerald has Steven's Mossdeep team") as usize;
         randomize_mossdeep_steven(&mut rom, steven_offset, &forced, &mut rng);
         let pc_offset = info.pc_potion_offset as usize;
-        give_rare_candies(&mut rom, pc_offset);
+        give_rare_candies(&mut rom, pc_offset).unwrap();
 
         let mut wild_slots = 0;
         for header in read_all_headers(&rom, wild_offset) {

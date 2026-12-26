@@ -60,7 +60,7 @@ export function UploadZone({ onFile }: UploadZoneProps) {
 
       <UploadIcon className="upload__icon" aria-hidden="true" />
       <p className="upload__title">Drop your ROM here</p>
-      <p className="upload__hint">or click to browse · .gba file, stays on your device</p>
+      <p className="upload__hint">or click to browse · .gb, .gbc, .gba or .nds file, stays on your device</p>
 
       <input
         ref={inputRef}

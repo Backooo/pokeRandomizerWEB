@@ -53,7 +53,7 @@ function App() {
           <p className="hero__eyebrow">NUZLOCKE RANDOMIZER</p>
           <h1 className="hero__title">Randomize your ROM.</h1>
           <p className="hero__subtitle">
-            Wild Pokémon, starters, legendaries &amp; trainer teams — shuffled entirely on your device.
+            Wild Pokémon, starters, legendaries &amp; trainer teams, randomized on your device.
           </p>
           <SupportedGames />
 

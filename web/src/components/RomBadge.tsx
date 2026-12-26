@@ -25,7 +25,7 @@ export function RomBadge({ fileName, romName, supported, loading, onClear }: Rom
           {fileName}
         </p>
         <p className="rom-badge__detail">
-          {loading ? "Reading ROM…" : supported ? romName : "Unrecognized ROM — not supported yet"}
+          {loading ? "Reading ROM…" : supported ? romName : "Unrecognized ROM, not supported yet"}
         </p>
       </div>
 

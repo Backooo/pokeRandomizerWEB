@@ -37,7 +37,7 @@ export function SeedControl({ value, onChange, onShuffle, disabled }: SeedContro
           <DiceIcon aria-hidden="true" />
         </button>
       </div>
-      <p className="seed__hint">Same seed + same ROM always gives the same result.</p>
+      <p className="seed__hint">The same ROM, seed and options always give the same result.</p>
     </div>
   );
 }

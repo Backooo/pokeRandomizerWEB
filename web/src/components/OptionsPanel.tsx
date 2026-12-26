@@ -23,9 +23,9 @@ const CATEGORIES: Choice[] = [
 
 // how it gets randomized — applies to every category above
 const RULES: Choice[] = [
-  { key: "banLegendaries", title: "No legendaries", description: "Keeps all 21 legendaries & mythicals out" },
-  { key: "similarStrength", title: "Similar strength", description: "Replacements have about the same base stats" },
-  { key: "uniqueWild", title: "Unique wild Pokémon", description: "No species shows up on two routes while there are enough" },
+  { key: "banLegendaries", title: "No legendaries", description: "Keeps legendaries & mythicals out" },
+  { key: "similarStrength", title: "Similar strength", description: "Replacements have about the same base stat total" },
+  { key: "uniqueWild", title: "Unique wild Pokémon", description: "No species shows up on two routes until every species has been used" },
   { key: "legendarySwaps", title: "Legendary swaps", description: "Legendaries become other legendaries, the rest never do" },
 ];
 

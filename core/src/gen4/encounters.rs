@@ -21,6 +21,9 @@ const HGSS_SEA_SETS: [(Kind, usize, &str); 5] = [
     (Kind::Fishing, 5, "Good Rod"),
     (Kind::Fishing, 5, "Super Rod"),
 ];
+/// No wild slot gets Unown, as in UPR: HGSS skips an Unown slot until a Ruins of Alph puzzle is
+/// solved (pokeheartgold `encounter_check.c`), so the slot would give nothing.
+const UNOWN: u16 = 201;
 const TIMES_OF_DAY: [&str; 3] = ["morning", "day", "night"];
 const CONTESTS: [&str; 4] = ["before the National Dex", "Tuesdays", "Thursdays", "Saturdays"];
 
@@ -37,7 +40,7 @@ fn area(kind: Kind, slots: Vec<Slot>, place: Place, label: &str, levels: Option<
     let levels = levels.map_or_else(Vec::new, |(min, max)| {
         slots.iter().map(|s| (s.offset.saturating_add_signed(min), s.offset.saturating_add_signed(max))).collect()
     });
-    Area { table: Table { banned: None, kind, slots }, place, label: label.to_string(), levels, rates }
+    Area { table: Table { banned: vec![UNOWN], kind, slots }, place, label: label.to_string(), levels, rates }
 }
 
 fn dppt(view: NdsView, info: &Gen4RomInfo) -> Result<Vec<Area>, String> {

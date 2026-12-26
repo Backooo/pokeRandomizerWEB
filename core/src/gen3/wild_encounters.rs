@@ -99,7 +99,7 @@ pub fn encounter_tables(rom: &[u8], table_offset: usize, banned: Option<u16>) ->
             let slots_offset = read_info(rom, info_offset as usize).wild_pokemon_offset as usize;
             // 4 bytes per slot: min level, max level, u16 species
             let slots = (0..count).map(|i| Slot { offset: slots_offset + i * 4 + 2, width: Width::U16 }).collect();
-            tables.push(Table { kind, slots, banned });
+            tables.push(Table { kind, slots, banned: banned.into_iter().collect() });
         }
     }
     tables

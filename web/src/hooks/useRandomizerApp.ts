@@ -235,7 +235,7 @@ export function useRandomizerApp() {
         dispatch({
           type: "RANDOMIZE_SUCCESS",
           downloadUrl: url,
-          downloadFileName: `${fileName}.${zipped ? "zip" : extension}`,
+          downloadFileName: zipped ? `${fileName}-v${__APP_VERSION__}.zip` : `${fileName}.${extension}`,
           seeds,
         });
       } catch (err) {

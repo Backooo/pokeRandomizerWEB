@@ -107,7 +107,7 @@ mod tests {
     fn areas_of_one_place_share_a_heading_and_repeated_names_are_numbered() {
         let rom = [25u8, 0, 5, 16, 0];
         let area = |place, label: &str| Area {
-            table: Table { banned: None, kind: Kind::Grass, slots: vec![Slot { offset: 0, width: Width::U16 }] },
+            table: Table { banned: Vec::new(), kind: Kind::Grass, slots: vec![Slot { offset: 0, width: Width::U16 }] },
             place,
             label: label.to_string(),
             levels: vec![(2, 3)],

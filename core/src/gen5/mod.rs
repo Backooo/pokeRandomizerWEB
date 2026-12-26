@@ -29,6 +29,25 @@ const SLOT_SETS: [(Kind, usize, &str, &[u8]); 7] = [
 ];
 const SEASONS: [&str; 4] = ["spring", "summer", "autumn", "winter"];
 const HIDDEN_HOLLOW_VERSION_SIZE: usize = 78; // 3 rarity groups of 26 bytes, 4 species each
+const HIDDEN_HOLLOW_GROUP_SIZE: usize = 26;
+/// Per group: 4 × u16 species, then 4 bytes each of max level, min level, female percentage, forme.
+const HIDDEN_HOLLOW_MAX_LEVELS: usize = 8;
+const HIDDEN_HOLLOW_MIN_LEVELS: usize = 12;
+const HIDDEN_HOLLOW_FEMALE_PERCENT: usize = 16;
+const HIDDEN_HOLLOW_FORMES: usize = 20;
+/// The Unova species a Hidden Hollow may hold besides Gen 1-4, as in UPR
+/// (`Gen5Constants.bw2HiddenHollowUnovaPokemon`).
+const HIDDEN_HOLLOW_UNOVA: [u16; 53] = [
+    505, 507, 510, 511, 513, 515, 519, 523, 525, 527, 529, 531, 533, 535, 538, 539, 542, 545, 546, 548, 550, 553, 556, 558,
+    559, 561, 564, 569, 572, 575, 578, 580, 583, 587, 588, 594, 596, 601, 605, 607, 610, 613, 616, 618, 619, 621, 622, 624,
+    626, 628, 630, 631, 632,
+];
+const FIRST_UNOVA_SPECIES: u16 = 494;
+/// Personal data: gender ratio (0 always male, 0xFE always female, 0xFF genderless).
+const GENDER_RATIO: usize = 18;
+const ALWAYS_MALE: u8 = 0;
+const ALWAYS_FEMALE: u8 = 0xFE;
+const GENDERLESS: u8 = 0xFF;
 
 pub fn species_pool(rom: &[u8], info: &Gen5RomInfo, options: &Options) -> Result<SpeciesPool, String> {
     crate::nds::pokemon::species_pool(rom, info.file("PokemonStats")?, POKEMON_COUNT, options)
@@ -54,30 +73,65 @@ pub fn encounter_areas(view: NdsView, info: &Gen5RomInfo) -> Result<Vec<Area>, S
                     let slots: Vec<Slot> = (0..count).map(|i| slot(offset + i * 4)).collect();
                     let levels = slots.iter().map(|s| (s.offset + 2, s.offset + 3)).collect();
                     let label = if seasons == 4 { format!("{label} ({season_name})") } else { label.to_string() };
-                    areas.push(Area { table: Table { banned: None, kind, slots }, place: Place::WildSet(index), label, levels, rates });
+                    areas.push(Area { table: Table { banned: Vec::new(), kind, slots }, place: Place::WildSet(index), label, levels, rates });
                 }
                 offset += count * 4;
             }
         }
     }
-    if let (Ok(path), Some(version)) = (info.file("HiddenHollows"), info.hidden_hollow_index) {
-        for (hollow, member) in view.narc_members(path)?.into_iter().enumerate() {
-            for group in 0..3 {
-                let start = member.start + version * HIDDEN_HOLLOW_VERSION_SIZE + group * 26;
-                let slots: Vec<Slot> = (0..4)
-                    .map(|i| start + i * 2)
-                    .filter(|&o| o + 2 <= member.end && read_u16(rom, o) != 0)
-                    .map(|offset| Slot { offset, width: Width::U16 })
-                    .collect();
-                if !slots.is_empty() {
-                    let label = format!("Hidden Hollow {} (group {})", hollow + 1, group + 1);
-                    let table = Table { banned: None, kind: Kind::Special, slots };
-                    areas.push(Area { table, place: Place::Elsewhere, label, levels: Vec::new(), rates: &[] });
-                }
+    let banned: Vec<u16> = (FIRST_UNOVA_SPECIES..=POKEMON_COUNT).filter(|s| !HIDDEN_HOLLOW_UNOVA.contains(s)).collect();
+    for (label, start, used) in hidden_hollow_groups(view, info)? {
+        let slots: Vec<Slot> = used.iter().map(|&i| Slot { offset: start + i * 2, width: Width::U16 }).collect();
+        let levels = used.iter().map(|&i| (start + HIDDEN_HOLLOW_MIN_LEVELS + i, start + HIDDEN_HOLLOW_MAX_LEVELS + i)).collect();
+        let table = Table { banned: banned.clone(), kind: Kind::Special, slots };
+        areas.push(Area { table, place: Place::Elsewhere, label, levels, rates: &[] });
+    }
+    Ok(areas)
+}
+
+/// This version's B2W2 Hidden Hollow groups: label, start, and the indices of the used species.
+fn hidden_hollow_groups(view: NdsView, info: &Gen5RomInfo) -> Result<Vec<(String, usize, Vec<usize>)>, String> {
+    let (Ok(path), Some(version)) = (info.file("HiddenHollows"), info.hidden_hollow_index) else { return Ok(Vec::new()) };
+    let mut groups = Vec::new();
+    for (hollow, member) in view.narc_members(path)?.into_iter().enumerate() {
+        for group in 0..3 {
+            let start = member.start + version * HIDDEN_HOLLOW_VERSION_SIZE + group * HIDDEN_HOLLOW_GROUP_SIZE;
+            if start + HIDDEN_HOLLOW_GROUP_SIZE > member.end {
+                continue;
+            }
+            let used: Vec<usize> = (0..4).filter(|&i| read_u16(view.bytes, start + i * 2) != 0).collect();
+            if !used.is_empty() {
+                groups.push((format!("Hidden Hollow {} (group {})", hollow + 1, group + 1), start, used));
             }
         }
     }
-    Ok(areas)
+    Ok(groups)
+}
+
+/// A Hidden Hollow entry sets the female percentage itself; after new species, UPR's values:
+/// 100 for always-female species, 0 for always-male and genderless ones, else 30. The forme
+/// goes back to 0.
+fn fix_hidden_hollow_genders(nds: &mut NdsRom, info: &Gen5RomInfo) -> Result<(), String> {
+    let view = nds.view();
+    let stats = view.narc_members(info.file("PokemonStats")?)?;
+    let mut writes = Vec::new();
+    for (_, start, used) in hidden_hollow_groups(view, info)? {
+        for i in used {
+            let species = read_u16(view.bytes, start + i * 2) as usize;
+            let ratio = stats.get(species).filter(|m| m.len() > GENDER_RATIO).map(|m| view.bytes[m.start + GENDER_RATIO]);
+            let female_percent = match ratio.ok_or(format!("No personal data for species {species}"))? {
+                ALWAYS_FEMALE => 100,
+                ALWAYS_MALE | GENDERLESS => 0,
+                _ => 30,
+            };
+            writes.push((start + HIDDEN_HOLLOW_FEMALE_PERCENT + i, female_percent));
+            writes.push((start + HIDDEN_HOLLOW_FORMES + i, 0));
+        }
+    }
+    for (offset, value) in writes {
+        nds.bytes[offset] = value;
+    }
+    Ok(())
 }
 
 pub fn randomize(rom: Vec<u8>, seed: u64, options: &Options, info: &Gen5RomInfo, pool: &SpeciesPool) -> Result<Vec<u8>, String> {
@@ -86,6 +140,7 @@ pub fn randomize(rom: Vec<u8>, seed: u64, options: &Options, info: &Gen5RomInfo,
     if options.randomize_wild_pokemon {
         let tables = encounter_tables(nds.view(), info)?;
         randomize_tables(&mut nds.bytes, &tables, pool, &mut rng, options.unique_wild_pokemon);
+        fix_hidden_hollow_genders(&mut nds, info)?;
     }
     if options.randomize_starter {
         randomize_starters(&mut nds, info, pool, &mut rng)?;
@@ -281,6 +336,45 @@ mod tests {
             assert_eq!(&narc_bytes[members[12 + i].clone()], &[7, 8, 9]);
         }
         assert_eq!(&narc_bytes[members[1].clone()], &[1; 4], "other members stay");
+    }
+    #[test]
+    #[ignore = "requires the local Black 2 and White 2 (U) ROMs"]
+    fn hidden_hollows_get_allowed_species_and_matching_genders() {
+        for file in &crate::test_roms::GEN5[2..] {
+            let rom = crate::read_test_rom(file);
+            let info = lookup_rom(std::str::from_utf8(&rom[0x0C..0x10]).unwrap(), rom[0x1E]).unwrap();
+            let groups = |rom: &[u8]| {
+                let nds = NdsRom::new(rom.to_vec()).unwrap();
+                let view = nds.view();
+                let stats = view.narc_members(info.file("PokemonStats").unwrap()).unwrap();
+                let mut slots = Vec::new();
+                for (_, start, used) in hidden_hollow_groups(view, info).unwrap() {
+                    for i in used {
+                        let species = read_u16(rom, start + i * 2);
+                        let ratio = rom[stats[species as usize].start + GENDER_RATIO];
+                        let byte = |at: usize| rom[start + at + i];
+                        slots.push((species, ratio, byte(HIDDEN_HOLLOW_FEMALE_PERCENT), byte(HIDDEN_HOLLOW_FORMES), byte(HIDDEN_HOLLOW_MIN_LEVELS), byte(HIDDEN_HOLLOW_MAX_LEVELS)));
+                    }
+                }
+                slots
+            };
+            let vanilla = groups(&rom);
+            assert!(vanilla.len() > 100, "{file}: {} hollow slots", vanilla.len());
+            for &(species, ratio, female, _, min, max) in &vanilla {
+                assert!(min <= max && max <= 100, "{file}: species {species} Lv{min}-{max}");
+                assert!(female <= 100 && (ratio != ALWAYS_FEMALE || female == 100), "{file}: species {species} {female}% female");
+            }
+            for seed in 0..3 {
+                let randomized = crate::randomize_rom(rom.clone(), seed, crate::Options::new()).unwrap();
+                let after = groups(&randomized);
+                assert_eq!(after.len(), vanilla.len(), "{file}");
+                for (&(species, ratio, female, forme, min, max), old) in after.iter().zip(&vanilla) {
+                    assert!(species < FIRST_UNOVA_SPECIES || HIDDEN_HOLLOW_UNOVA.contains(&species), "{file}: {species}");
+                    let expected = match ratio { ALWAYS_FEMALE => 100, ALWAYS_MALE | GENDERLESS => 0, _ => 30 };
+                    assert_eq!((female, forme, min, max), (expected, 0, old.4, old.5), "{file}: species {species}");
+                }
+            }
+        }
     }
 }
 

@@ -128,7 +128,7 @@ const HEADBUTT_CRYSTAL: [&str; 13] = [
 fn area(kind: Kind, slots: Vec<Slot>, banned: Option<u16>, map: Option<(u8, u8)>, label: &str, level: (isize, isize), rates: &'static [u8]) -> Area {
     let at = |slot: &Slot, delta| slot.offset.saturating_add_signed(delta);
     let levels = slots.iter().map(|slot| (at(slot, level.0), at(slot, level.1))).collect();
-    Area { table: Table { kind, slots, banned }, place: map.into_iter().collect(), label: label.to_string(), levels, rates }
+    Area { table: Table { kind, slots, banned: banned.into_iter().collect() }, place: map.into_iter().collect(), label: label.to_string(), levels, rates }
 }
 
 fn wild_areas(rom: &[u8], info: &GbcRomInfo) -> Result<Vec<Area>, String> {

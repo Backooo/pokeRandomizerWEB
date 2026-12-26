@@ -39,9 +39,10 @@ pub enum Kind {
 pub struct Table {
     pub kind: Kind,
     pub slots: Vec<Slot>,
-    /// A species this table must not get (Gen 1: Marowak in Pokémon Tower and fishing, where
-    /// the game treats it as the ghost; FRLG: Unown, which freezes outside the Tanoby Ruins).
-    pub banned: Option<u16>,
+    /// Species this table must not get (Gen 1: Marowak in Pokémon Tower and fishing, where the
+    /// game treats it as the ghost; FRLG: Unown, which freezes outside the Tanoby Ruins; Gen 4:
+    /// Unown; B2W2 Hidden Hollows: the Unova species UPR leaves out).
+    pub banned: Vec<u16>,
 }
 
 /// Grass rates in percent from Gen 3 on (12 slots), and the surfing rates (5 slots).
@@ -123,7 +124,7 @@ fn write_species(rom: &mut [u8], slot: Slot, species: u16) {
 /// replacement.
 pub fn randomize_tables(rom: &mut [u8], tables: &[Table], pool: &SpeciesPool, rng: &mut StdRng, unique: bool) {
     // a banned species leaves the pool, so no fallback (legendary kind, used up) can bring it back
-    let banned_pool = |table: &Table| table.banned.map(|banned| pool.without(banned));
+    let banned_pool = |table: &Table| (!table.banned.is_empty()).then(|| pool.without(&table.banned));
     if !unique {
         for table in tables {
             let without = banned_pool(table);
@@ -175,9 +176,9 @@ mod tests {
         rom[20..24].copy_from_slice(&1u32.to_le_bytes());
         let slot = |offset, width| Slot { offset, width };
         let tables = vec![
-            Table { banned: None, kind: Kind::Surfing, slots: vec![slot(20, Width::U32)] },
-            Table { banned: None, kind: Kind::Grass, slots: (0..3).map(|i| slot(i * 2, Width::U16)).collect() },
-            Table { banned: None, kind: Kind::Grass, slots: (3..6).map(|i| slot(i * 2, Width::U16)).collect() },
+            Table { banned: Vec::new(), kind: Kind::Surfing, slots: vec![slot(20, Width::U32)] },
+            Table { banned: Vec::new(), kind: Kind::Grass, slots: (0..3).map(|i| slot(i * 2, Width::U16)).collect() },
+            Table { banned: Vec::new(), kind: Kind::Grass, slots: (3..6).map(|i| slot(i * 2, Width::U16)).collect() },
         ];
         (rom, tables)
     }
@@ -201,7 +202,7 @@ mod tests {
         let mut rom = rom;
         rom[30] = 3;
         rom[31] = 5;
-        let table = Table { banned: None, kind: Kind::Grass, slots: tables[1].slots.clone() };
+        let table = Table { banned: Vec::new(), kind: Kind::Grass, slots: tables[1].slots.clone() };
         let area = Area { table, place: (), label: String::new(), levels: vec![(30, 30), (30, 31), (31, 31)], rates: &[10, 10, 30] };
         assert_eq!(area.summarize(&rom, |s| format!("#{s}")), "#2 30% Lv5, #1 20% Lv3-5");
         let plain = Area { levels: Vec::new(), rates: &[], ..area };
@@ -226,7 +227,7 @@ mod tests {
             for seed in 0..20 {
                 let (mut rom, mut tables) = tables();
                 for table in &mut tables {
-                    table.banned = (table.kind == Kind::Grass).then_some(8);
+                    table.banned = if table.kind == Kind::Grass { vec![8] } else { Vec::new() };
                 }
                 randomize_tables(&mut rom, &tables, &pool, &mut StdRng::seed_from_u64(seed), unique);
                 assert!(tables[1..].iter().flat_map(|t| &t.slots).all(|s| read_species(&rom, *s) == 7), "seed {seed}");

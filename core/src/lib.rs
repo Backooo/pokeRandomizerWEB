@@ -230,7 +230,8 @@ impl RomBatch {
         }
         .map_err(JsValue::from_str)?;
         if self.options.spoiler_log {
-            let title = format!("{}, seed {}\nOptions: {}", self.game.name(), seed, self.options.summary());
+            let (game, options, version) = (self.game.name(), self.options.summary(), env!("CARGO_PKG_VERSION"));
+            let title = format!("{game}, seed {seed}\nOptions: {options}\nRandomizer version {version}");
             let log = self.game.spoiler_log(&rom, &title);
             piece.extend(self.zip.add(&format!("{stem}.txt"), log.as_bytes()).map_err(JsValue::from_str)?);
         }
@@ -599,6 +600,26 @@ mod tests {
             let unown_slots = |rom: &[u8]| tables.iter().flat_map(|t| &t.slots).filter(|s| species_at(rom, s.offset) == gen3::constants::UNOWN).count();
             assert!(unown_slots(&rom) > 0, "{file}: the Tanoby Ruins hold Unown");
             for seed in 0..20 {
+                let mut options = Options::new();
+                options.unique_wild_pokemon = seed % 2 == 1;
+                assert_eq!(unown_slots(&randomize_rom(rom.clone(), seed, options).unwrap()), 0, "{file}, seed {seed}");
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "requires the local Gen 4 (U) ROMs"]
+    fn gen4_wild_pokemon_never_become_unown() {
+        for file in test_roms::GEN4 {
+            let rom = read_test_rom(file);
+            let unown_slots = |rom: &[u8]| {
+                let Some(Game::Gen4(info)) = Game::detect(rom) else { panic!("{file}: not Gen 4") };
+                let nds = nds::NdsRom::new(rom.to_vec()).unwrap();
+                let tables = gen4::encounters::tables(nds.view(), info).unwrap();
+                tables.iter().flat_map(|t| &t.slots).filter(|&&s| tables::read_species(rom, s) == 201).count()
+            };
+            assert!(unown_slots(&rom) > 0, "{file}: the ruins hold Unown");
+            for seed in 0..4 {
                 let mut options = Options::new();
                 options.unique_wild_pokemon = seed % 2 == 1;
                 assert_eq!(unown_slots(&randomize_rom(rom.clone(), seed, options).unwrap()), 0, "{file}, seed {seed}");

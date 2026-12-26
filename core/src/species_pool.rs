@@ -35,8 +35,8 @@ impl SpeciesPool {
     }
 
     /// The same pool without `banned`, for places that must never get it (unless it is all there is).
-    pub fn without(&self, banned: u16) -> SpeciesPool {
-        let species: Vec<u16> = self.species.iter().copied().filter(|&s| s != banned).collect();
+    pub fn without(&self, banned: &[u16]) -> SpeciesPool {
+        let species: Vec<u16> = self.species.iter().copied().filter(|s| !banned.contains(s)).collect();
         SpeciesPool {
             species: if species.is_empty() { self.species.clone() } else { species },
             base_stat_totals: self.base_stat_totals.clone(),

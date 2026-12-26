@@ -165,15 +165,18 @@ Gen 1/2/4/5 follow the same order in their own `randomize`.
   platform's width, so the 32-bit WASM build and 64-bit native tests drew different ROMs for
   the same seed until 2026-12-25 (the shipped WASM output never changed).
   `known_seeds_keep_their_output` pins the values the WASM build gives.
-- Same seed + same options must always produce the same ROM.
+- Same seed + same options must always produce the same ROM within one app version. The
+  version lives in `core/Cargo.toml` only: `vite.config.ts` reads it for the header and the ZIP
+  name, the spoiler log title says it (`env!("CARGO_PKG_VERSION")`). A change that moves seeds
+  (a new ban, a new randomizer) bumps it.
 - **Append new randomizers after the existing ones**, so existing categories keep their
   results for a given seed.
 - Every randomizer picks through `SpeciesPool::pick(original, rng)` (or `pick_where` with an
   extra filter, used by unique wild Pokémon). Filters stack: legendary kind, then the extra
   filter, then similar strength; when a filter leaves nothing, it is dropped. With none of
   these options on, the draw is exactly the old `species[rng.gen_range(0..len)]` (tested).
-  A species a table must never get (`Table::banned`: Gen 1 Marowak in Pokémon Tower and
-  fishing, FRLG Unown) is no filter: it leaves that table's pool (`SpeciesPool::without`), so
+  Species a table must never get (`Table::banned`: Gen 1 Marowak in Pokémon Tower and
+  fishing, FRLG and Gen 4 Unown, the Unova species UPR keeps out of B2W2 Hidden Hollows) are no filter: it leaves that table's pool (`SpeciesPool::without`), so
   no fallback brings it back (until 2026-12-26 unique wild Pokémon could, as the last unused one).
 - **Crash knowledge lives in UPR's setters**, not in its layouts: species bans
   (`getBannedForWildEncounters`, `getBannedForStaticPokemon`) and patches called from
@@ -409,7 +412,12 @@ Gen 1/2/4/5 follow the same order in their own `randomize`.
   7 rate bytes (grass, double grass, shaking grass, surf, rippling water, fishing, fishing
   spots; 0 = unused), then from 8 the slots of each type in that order (12, 12, 12, 5, 5, 5, 5),
   4 bytes each: u16 species+forme, min level, max level. B2W2 Hidden Hollows: member per hollow,
-  this version's 78 bytes at `HiddenHollowIndex * 78`, 3 groups of 26 bytes with 4 u16 species.
+  this version's 78 bytes at `HiddenHollowIndex * 78`, 3 groups of 26 bytes: 4 u16 species, then
+  4 bytes each of max level (8), min level (12), female percentage (16) and forme (20). As in UPR
+  (a static encounter list there), they take Gen 1-4 species plus 53 Unova ones
+  (`bw2HiddenHollowUnovaPokemon`), and after new species the female percentage becomes 100
+  (always female), 0 (always male, genderless) or 30, the forme 0. UPR gives no reason for the
+  species list; not played (no hollow in the early game).
 - **Starters:** `StarterOffsets1..3` list every `Scripts` member:offset naming a starter (u16);
   the first is read, all are written. Cries: 3 × u16 after `StarterCryTablePrefix` in overlay
   `StarterCryOvlNumber`. UPR also swaps the selection-screen sprites (not done here).
@@ -597,12 +605,10 @@ Order (set 2026-12-26 after the UPR comparison): what can break a run, then what
 promises on every version, then new Nuzlocke features.
 
 1. **Run-breakers, open or unverified:**
-   - UPR differences still to decide: B2W2 Hidden Hollows keep each entry's vanilla gender
-     ratio, while UPR writes one from the new species (female-only 100, male-only and
-     genderless 0, else 30); unknown whether a ratio the species can't have hangs the game or
-     only gives a wrong gender (no Gen 5 decompilation to read). Gen 4 wild Unown: UPR bans
-     it, but nothing freezes: HGSS skips an Unown slot until a puzzle is solved (pokeheartgold
-     `encounter_check.c`), DPPt only limits the letters. A ban would change Gen 4 seeds.
+   - Gen 4 wild Unown is banned as in UPR (decided 2026-12-26), though nothing freezes: HGSS
+     skips an Unown slot until a puzzle is solved (pokeheartgold `encounter_check.c`), DPPt
+     only limits the letters. B2W2 Hidden Hollows follow UPR's species list and gender rule
+     (section 5c); play one hollow to see a non-Gen-1-4 species there.
    - Play-test what the early-game runs don't reach: the DP (Route 203) and HGSS
      (Cherrygrove) rival checks, roamers, FRLG Kanto Dex evolutions, Platinum's Giratina, a
      Gen 2 static Unown (needs a late save or a RAM warp).

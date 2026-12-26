@@ -109,7 +109,7 @@ export interface SaveInfo {
   fainted: number;
 }
 
-/** Throws with a readable message if the file isn't a valid Gen 1, 2 or 3 save. */
+/** Throws with a readable message if the file isn't a save the save tools can read. */
 export async function inspectSave(bytes: Uint8Array): Promise<SaveInfo> {
   await ensureInit();
   const summary = read_save(bytes);
@@ -118,10 +118,18 @@ export async function inspectSave(bytes: Uint8Array): Promise<SaveInfo> {
   return info;
 }
 
-/** The save with fainted party Pokémon moved to the PC and/or the money set (`null` keeps it). */
-export async function editSave(bytes: Uint8Array, boxFainted: boolean, money: number | null): Promise<Uint8Array> {
+/**
+ * The save with fainted party Pokémon moved to the PC, the money set (`null` keeps it) and/or
+ * a stack of Rare Candies added (PC in Gen 1-3, the Bag's Medicine pocket in Gen 4-5).
+ */
+export async function editSave(
+  bytes: Uint8Array,
+  boxFainted: boolean,
+  money: number | null,
+  rareCandies: boolean,
+): Promise<Uint8Array> {
   await ensureInit();
-  return edit_save(bytes, boxFainted, money ?? undefined);
+  return edit_save(bytes, boxFainted, money ?? undefined, rareCandies);
 }
 
 /** Largest batch for a ROM of this size: the ZIP stays under 1 GiB, and never more than 50 ROMs. */

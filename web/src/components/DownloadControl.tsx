@@ -106,7 +106,7 @@ export function DownloadControl({
       </p>
       <p className="download__hint">
         Save right before you pick your starter: every ROM gets its own copy, so Continue puts you back at the
-        starter choice. The PC items come from that save, not from the Rare Candy option.
+        starter choice. With Rare Candies on, they go into that save (PC in Gen I to III, Bag in Gen IV and V).
       </p>
     </div>
   );

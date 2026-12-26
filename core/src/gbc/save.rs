@@ -15,6 +15,10 @@ const EGG: u8 = 0xFD;
 /// (pokered `_MoveMon`).
 const GEN1_BOX_LEVEL: usize = 3;
 const GEN1_PARTY_LEVEL: usize = 33;
+const GEN1_RARE_CANDY: u8 = 0x28;
+const GEN2_RARE_CANDY: u8 = 0x20;
+const MAX_ITEM_QUANTITY: u8 = 99;
+const PC_ITEM_CAPACITY: usize = 50;
 
 struct Layout {
     name: &'static str,
@@ -25,6 +29,8 @@ struct Layout {
     /// The active box. Gen 1 loads it from here; Gen 2 keeps only a working copy here and
     /// loads the box from its slot in RAM banks 2 and 3 (pokecrystal `LoadBox`).
     current_box: usize,
+    /// The PC item list: count, (item, quantity) pairs, `0xFF`.
+    pc_items: usize,
     /// Gen 2: the current box number (`wCurBox`), which picks that slot.
     box_number: Option<usize>,
     /// Gen 1 stores the complement of the byte sum once, Gen 2 the 16-bit sum twice.
@@ -42,6 +48,7 @@ const LAYOUTS: [Layout; 6] = [
         money: 0x23DB,
         party: 0x288A,
         current_box: 0x2D6C,
+        pc_items: 0x247E,
         box_number: Some(0x2724),
         checksummed: 0x2009..0x2D69,
         checksums: &[0x2D69, 0x7E6D],
@@ -60,6 +67,7 @@ const LAYOUTS: [Layout; 6] = [
         money: 0x23DC,
         party: 0x2865,
         current_box: 0x2D10,
+        pc_items: 0x247F,
         box_number: Some(0x2700),
         checksummed: 0x2009..0x2B83,
         checksums: &[0x2D0D, 0x1F0D],
@@ -72,6 +80,7 @@ const LAYOUTS: [Layout; 6] = [
         money: 0x23BC,
         party: 0x283E,
         current_box: 0x2D10,
+        pc_items: 0x245F,
         box_number: Some(0x2705),
         checksummed: 0x2009..0x2C8C,
         checksums: &[0x2D0D, 0x7F0D],
@@ -84,6 +93,7 @@ const LAYOUTS: [Layout; 6] = [
         money: 0x23BE,
         party: 0x281A,
         current_box: 0x2D10,
+        pc_items: 0x2461,
         box_number: Some(0x26E2),
         checksummed: 0x2009..0x2AE3,
         checksums: &[0x2D0D, 0x7F0D],
@@ -96,6 +106,7 @@ const LAYOUTS: [Layout; 6] = [
         money: 0x25F3,
         party: 0x2F2C,
         current_box: 0x30C0,
+        pc_items: 0x27E6,
         box_number: None,
         checksummed: 0x2598..0x3523,
         checksums: &[0x3523],
@@ -108,6 +119,7 @@ const LAYOUTS: [Layout; 6] = [
         money: 0x25EE,
         party: 0x2ED5,
         current_box: 0x302D,
+        pc_items: 0x27DC,
         box_number: None,
         checksummed: 0x2598..0x3594,
         checksums: &[0x3594],
@@ -307,6 +319,24 @@ impl SaveFile for Save {
         Ok(fainted.len())
     }
 
+    /// Fills the Rare Candy stack in the PC, or adds one at the end of the item list.
+    fn add_rare_candies(&mut self) -> Result<(), &'static str> {
+        let (list, candy) = (self.layout.pc_items, if self.layout.gen1 { GEN1_RARE_CANDY } else { GEN2_RARE_CANDY });
+        let count = self.bytes[list] as usize;
+        let slot = match (0..count).find(|&i| self.bytes[list + 1 + 2 * i] == candy) {
+            Some(i) => i,
+            None if count < PC_ITEM_CAPACITY => {
+                self.bytes[list] += 1;
+                self.bytes[list + 1 + 2 * (count + 1)] = LIST_END;
+                count
+            }
+            None => return Err("The PC item storage is full."),
+        };
+        self.bytes[list + 1 + 2 * slot..][..2].copy_from_slice(&[candy, MAX_ITEM_QUANTITY]);
+        self.fix_checksums();
+        Ok(())
+    }
+
     fn into_bytes(self: Box<Self>) -> Vec<u8> {
         self.bytes
     }
@@ -411,6 +441,21 @@ mod tests {
         for save in [red, gold] {
             let money = save.money();
             assert_eq!(Save::parse(save.bytes).unwrap().money(), money);
+        }
+    }
+
+    #[test]
+    fn rare_candies_join_the_pc_items_once() {
+        for layout in &LAYOUTS {
+            let mut save = save_with_party(layout, &[(25, 20, 5)]);
+            let list = layout.pc_items;
+            save.bytes[list..list + 4].copy_from_slice(&[1, 0x14, 1, LIST_END]); // one Potion-like item
+            save.fix_checksums();
+            save.add_rare_candies().unwrap();
+            save.add_rare_candies().unwrap();
+            let candy = if layout.gen1 { GEN1_RARE_CANDY } else { GEN2_RARE_CANDY };
+            let reparsed = Save::parse(save.bytes).expect("checksums must still be valid");
+            assert_eq!(&reparsed.bytes[list..list + 6], &[2, 0x14, 1, candy, MAX_ITEM_QUANTITY, LIST_END], "{}", layout.name);
         }
     }
 

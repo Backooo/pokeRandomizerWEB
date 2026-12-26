@@ -8,6 +8,7 @@
 
 use crate::SaveFile;
 use crate::bytes::{read_u16, read_u32};
+use crate::gen3::constants::{MAX_PC_ITEM_QUANTITY, RARE_CANDY};
 
 const SECTOR_SIZE: usize = 0x1000;
 const SECTOR_DATA_SIZE: usize = 3968;
@@ -50,6 +51,11 @@ impl Game {
 
     fn money_offset(self) -> usize {
         self.party_count_offset() + 4 + PARTY_SIZE * PARTY_MON_SIZE
+    }
+
+    /// `pcItems` in SaveBlock1 and its slots: (u16 item, u16 quantity), unencrypted.
+    fn pc_items(self) -> (usize, usize) {
+        if self == Game::FireRedLeafGreen { (0x298, 30) } else { (0x498, 50) }
     }
 
     /// Money is XORed with this SaveBlock2 value, except in Ruby/Sapphire.
@@ -200,6 +206,21 @@ impl SaveFile for Save {
         Ok(fainted.len())
     }
 
+    /// Fills the Rare Candy stack in the PC, or starts one in its first free slot.
+    fn add_rare_candies(&mut self) -> Result<(), &'static str> {
+        let (list, slots) = self.game.pc_items();
+        let items: Vec<u16> = (0..slots).map(|i| read_u16(&self.read(FIRST_SAVEBLOCK1_SECTION, list + 4 * i, 2), 0)).collect();
+        let slot = items
+            .iter()
+            .position(|&item| item == RARE_CANDY)
+            .or_else(|| items.iter().position(|&item| item == 0))
+            .ok_or("The PC item storage is full.")?;
+        let entry = [RARE_CANDY.to_le_bytes(), MAX_PC_ITEM_QUANTITY.to_le_bytes()].concat();
+        self.write(FIRST_SAVEBLOCK1_SECTION, list + 4 * slot, &entry);
+        self.fix_checksums();
+        Ok(())
+    }
+
     fn into_bytes(self: Box<Self>) -> Vec<u8> {
         self.bytes
     }
@@ -336,6 +357,20 @@ mod tests {
             save.set_money(123_456);
             let reparsed = Save::parse(save.bytes).unwrap();
             assert_eq!(reparsed.money(), 123_456);
+        }
+    }
+
+    #[test]
+    fn rare_candies_fill_one_pc_slot() {
+        for game_code in [0, 1, 0xDEAD_BEEF] {
+            let mut save = Save::parse(blank_save(game_code)).unwrap();
+            let (list, _) = save.game.pc_items();
+            save.write(FIRST_SAVEBLOCK1_SECTION, list, &[13, 0, 1, 0]); // the new-game Potion
+            save.add_rare_candies().unwrap();
+            save.add_rare_candies().unwrap();
+            let reparsed = Save::parse(save.bytes).expect("checksums must still be valid");
+            let slots = reparsed.read(FIRST_SAVEBLOCK1_SECTION, list, 12);
+            assert_eq!(slots, [13, 0, 1, 0, 68, 0, 0xE7, 0x03, 0, 0, 0, 0]);
         }
     }
 

@@ -258,20 +258,23 @@ trait SaveFile {
     fn party_summary(&self) -> (usize, usize);
     /// Moves the fainted party Pokémon into the PC; returns how many. Untouched on error.
     fn box_fainted(&mut self) -> Result<usize, &'static str>;
+    /// Puts a full stack of Rare Candies into the PC (Gen 1-3) or the Medicine pocket (Gen 4-5).
+    fn add_rare_candies(&mut self) -> Result<(), &'static str>;
     fn into_bytes(self: Box<Self>) -> Vec<u8>;
 }
 
-/// Game Boy saves are 32 KB, Gen 3 saves 128 KB (both maybe with a few emulator bytes after).
+/// Game Boy saves are 32 KB, Gen 3 saves 128 KB, DS saves 512 KB (all maybe with a few emulator
+/// bytes after: mGBA's clock, DeSmuME's footer).
 fn parse_save(bytes: Vec<u8>) -> Result<Box<dyn SaveFile>, JsValue> {
-    let save: Result<Box<dyn SaveFile>, _> = if bytes.len() < 0x10000 {
-        gbc::save::Save::parse(bytes).map(|save| Box::new(save) as _)
-    } else {
-        Save::parse(bytes).map(|save| Box::new(save) as _)
+    let save: Result<Box<dyn SaveFile>, _> = match bytes.len() {
+        0..0x10000 => gbc::save::Save::parse(bytes).map(|save| Box::new(save) as _),
+        0x10000..0x80000 => Save::parse(bytes).map(|save| Box::new(save) as _),
+        _ => nds::save::Save::parse(bytes).map(|save| Box::new(save) as _),
     };
     save.map_err(JsValue::from_str)
 }
 
-/// What a Gen 1, 2 or 3 save holds, for the save tools on the page.
+/// What a save holds, for the save tools on the page.
 #[wasm_bindgen]
 pub struct SaveSummary {
     #[wasm_bindgen(getter_with_clone)]
@@ -288,16 +291,20 @@ pub fn read_save(save: Vec<u8>) -> Result<SaveSummary, JsValue> {
     Ok(SaveSummary { game: save.game().to_string(), money: save.money(), party: party as u32, fainted: fainted as u32 })
 }
 
-/// Moves fainted party Pokémon into the PC (if `box_fainted`) and sets the money (if given, at
-/// most 999,999). Returns the edited save; trailing emulator data (mGBA's clock) is kept.
+/// Moves fainted party Pokémon into the PC (if `box_fainted`), sets the money (if given, at
+/// most 999,999) and adds a full stack of Rare Candies (if `rare_candies`). Returns the edited
+/// save; trailing emulator data is kept.
 #[wasm_bindgen]
-pub fn edit_save(save: Vec<u8>, box_fainted: bool, money: Option<u32>) -> Result<Vec<u8>, JsValue> {
+pub fn edit_save(save: Vec<u8>, box_fainted: bool, money: Option<u32>, rare_candies: bool) -> Result<Vec<u8>, JsValue> {
     let mut save = parse_save(save)?;
     if box_fainted {
         save.box_fainted().map_err(JsValue::from_str)?;
     }
     if let Some(money) = money {
         save.set_money(money);
+    }
+    if rare_candies {
+        save.add_rare_candies().map_err(JsValue::from_str)?;
     }
     Ok(save.into_bytes())
 }

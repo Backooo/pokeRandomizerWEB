@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useReducer, useRef } from "react";
-import { detectRom, maxRomCount, randomizeBatch, randomizeRom, type StartSave } from "../lib/wasm";
+import { detectRom, editSave, maxRomCount, randomizeBatch, randomizeRom, type StartSave } from "../lib/wasm";
 import type { RandomizeOptions } from "../lib/wasm";
 
 export type Phase = "idle" | "reading" | "ready" | "randomizing" | "done" | "error";
@@ -205,7 +205,15 @@ export function useRandomizerApp() {
       try {
         const base = baseFileNameRef.current;
         const extension = extensionRef.current;
-        const save = saveRef.current;
+        let save = saveRef.current;
+        // Gen II, IV and V have no Rare Candy ROM patch, and a start save brings its own PC items anyway
+        if (save && options.rareCandies) {
+          try {
+            save = { ...save, bytes: await editSave(save.bytes, false, null, true) };
+          } catch (err) {
+            throw new Error(`Rare Candies: the start save can't be read (${describeError(err)}).`);
+          }
+        }
         const firstSeed = BigInt(seedStr);
         const lastSeed = (firstSeed + BigInt(count - 1)).toString();
         // one plain ROM is a single file; several files (ROMs, saves, logs, patches) need a ZIP

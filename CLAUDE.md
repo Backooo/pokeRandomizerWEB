@@ -67,7 +67,8 @@ core/                           Rust crate (cdylib + rlib): wasm-bindgen, crc32f
                                 save.rs (Gen 1/2 saves for the save tools)
   src/rom_registry/gbc.rs       GbcRomInfo from gen1/gen2_offsets.ini, header-based lookup
   src/nds/                      DS ROMs: header CRC, FNT/FAT, NARC members (narc::rebuild),
-                                overlays, ARM9 (extend_arm9), BLZ, LZ10/LZ11 (lz.rs);
+                                overlays, ARM9 (extend_arm9), BLZ, LZ10/LZ11 (lz.rs); save.rs: Gen 4/5
+                                saves for the save tools;
                                 pokemon.rs: Gen 4/5 species pool, scripted statics, trainer walk;
                                 text.rs: Gen 4/5 message decryption, Gen 4 writing;
                                 spoiler_log.rs: the DS log
@@ -131,7 +132,8 @@ Public WASM API:
 - `Options` fields: `randomize_wild_pokemon`, `randomize_starter`,
   `randomize_static_encounters`, `randomize_trainer_battles`, `ban_legendaries`,
   `similar_strength`, `unique_wild_pokemon`, `legendaries_stay_legendary`,
-  `rare_candies_in_pc` (Gen 3: 999, Gen 1: 99; Gen 2/4/5 have none yet), `bps_patches`
+  `rare_candies_in_pc` (ROM patch for Gen 3: 999, Gen 1: 99; with a start save the frontend also
+  writes them into that save, which covers Gen 2/4/5), `bps_patches`
   (`RomBatch` stores `<name>.bps` instead of the ROM), `spoiler_log` (every generation; only
   `RomBatch` adds the log, as `<rom name>.txt` right after its ROM). Defaults in `Options::new()` are mirrored by
   `ALL_OPTIONS` in `web/src/hooks/useRandomizerApp.ts`; `web/src/lib/wasm.ts` maps the
@@ -139,9 +141,13 @@ Public WASM API:
 - `rom_info(&[u8]) -> String` (display name or `"Unknown ROM"`).
 - Save tools (`web/src/components/SaveTools.tsx`, independent of the loaded ROM):
   `read_save(bytes) -> SaveSummary { game, money, party, fainted }` and
-  `edit_save(bytes, box_fainted, money: Option<u32>) -> Vec<u8>`, for Gen 1, 2 (files under
-  64 KB) and 3 through the `SaveFile` trait in `lib.rs`. The edited save downloads under its
-  original name; bytes after the save data (emulator clock data) are kept.
+  `edit_save(bytes, box_fainted, money: Option<u32>, rare_candies) -> Vec<u8>`, for every
+  generation through the `SaveFile` trait in `lib.rs`, picked by file size (Game Boy under
+  64 KB, Gen 3 under 512 KB, DS from 512 KB). The edited save downloads under its original
+  name; bytes after the save data (emulator clock data, DeSmuME's `.dsv` footer) are kept.
+  Rare Candies: a full stack in the PC items (Gen 1/2: 99, Gen 3: 999) or the Bag's Medicine
+  pocket (Gen 4/5 have no PC items, 999). With the Rare Candy option and a start save,
+  `useRandomizerApp` runs `edit_save(save, false, null, true)` once before the batch.
 
 ## 4. Pipeline and conventions
 
@@ -377,7 +383,16 @@ Gen 1/2/4/5 follow the same order in their own `randomize`.
   `GetPlayerCounterpartStarter` (pokeplatinum `system_vars.c`): an if/else on Turtwig, Chimchar
   and Piplup in the ARM9, so they name the vanilla species. UPR replaces the strings with English
   text instead. Left as it is (maintainer's decision, 2026-12-25: not worth a code patch).
-- **Not done:** Rare Candies, save tools.
+- **Saves (`nds/save.rs`, layouts from PKHeX `SAV4*`, `SAV5*`, `SaveBlockAccessor5*`):** 512 KB.
+  Gen 4: two partitions (`0x0`, `0x40000`) with a general and a storage block each; footer at the
+  block's end: counters, size, magic `0x20060623`, CRC16-CCITT over the block before it; the
+  current copy is the valid one with the higher counters. Gen 5: one copy, a CRC16 after each
+  block, mirrored in a checksum table with its own CRC. Pokémon (PK4/PK5): bytes `0x08..0x88`
+  XORed with an LCRNG seeded by the checksum, blocks shuffled by `(pid >> 13) & 31 % 24`, party
+  stats from `0x88` keyed by the PID (HP at `0x8E`). Fainted Pokémon go into the first free box
+  slots from box 1. Played: Diamond, Platinum, HeartGold, Black, Black 2: an edited save (a
+  fainted copy boxed, money 123,456, 999 Rare Candies; Black 2 before the starter, without the
+  boxing) loads, saves again in the game, and still holds all of it.
 - **Event Pokémon:** per Bulbapedia ("Fateful encounter", "Obedience") Gen 4 has no
   Mew/Deoxys-style disobedience, the flag only gates events (e.g. Shaymin's Flower Paradise);
   UPR patches nothing either. Not checked in-game.
@@ -505,10 +520,14 @@ Done:
   wild Pokémon, legendaries only swap with legendaries.
 - Extras: 999 Rare Candies in the starting PC; a spoiler log per ROM; BPS patches instead of
   ROMs (an Emerald patch is well under 200 KB; checked with a test applier, not an outside tool).
-- Save tools (Gen 1-3): move fainted party Pokémon into the PC, set the money (also for a
-  start save, which gives every run that start money). Gen 1 and 2 checked on real Red and
-  Crystal saves in an emulator (Crystal also through its backup copy); Gold/Silver and the
-  Japanese layouts on synthetic saves only.
+- Save tools (every generation): move fainted party Pokémon into the PC, set the money, add
+  Rare Candies (also for a start save, which gives every run that start money and the candies).
+  Gen 1 and 2 checked on real Red and Crystal saves in an emulator (Crystal also through its
+  backup copy); Gold/Silver and the Japanese layouts on synthetic saves only. Rare Candies read
+  back from RAM after loading an edited save: Red, Crystal (PC items), Emerald (PC). Gen 4/5:
+  section 5b.
+- Rare Candies in every generation with a start save (the batch edits it once); Gen 1 and 3 also
+  patch the ROM's new-game PC item.
 - Download: as many ROMs as the user picks (up to 50 for GBA) with consecutive seeds as one
   ZIP, optionally with a copy of a start save per ROM (made before the starter choice, so
   "Continue" starts the next run).
@@ -591,8 +610,6 @@ promises on every version, then new Nuzlocke features.
      (Python: PyBoy, py-desmume, libretro.py with mGBA's libretro core; ROMs from `roms/`)
      makes every check of section 6 rerunnable after a change.
 2. **The same features on every version** (section 1):
-   - Rare Candies for Gen 2 (new code: its PC starts empty), Gen 4 and Gen 5; save tools for
-     Gen 4 and 5.
    - FRLG: Prof. Oak's starter text still names the original starters. Now testable (FRLG
      ROMs and the mGBA scripts exist). The plan: follow `StarterText[]=[id, map bank, map
      number, person (1-based), [pointer path], template]` through the map's object events
@@ -609,7 +626,7 @@ promises on every version, then new Nuzlocke features.
      after the first; a real patch changes control flow (Birch's speech is C code, the starter
      choice a Route 101 script), so it needs research and in-emulator testing per version.
 4. **Verification breadth:** Silver and the later parts of the GBC games (trainers, statics,
-   the Odd Egg, Game Corner) were not played; Gen 2 has no Rare Candy option (item 2). No
+   the Odd Egg, Game Corner) were not played. No
    non-English ROM was checked at runtime: without those ROMs, the inis and the pattern
    checks (`Err` on unexpected bytes) are all there is.
 5. **Releases the inis don't cover** (No-Intro lists, checked 2026-12-25 against mGBA's

@@ -4,7 +4,7 @@ import type { SaveInfo } from "../lib/wasm";
 import { ErrorBanner } from "./ErrorBanner";
 import "./SaveTools.css";
 
-const MAX_SAVE_BYTES = 1024 * 1024; // Game Boy saves are 32 KB, Gen 3 saves 128 KB, plus emulator extras
+const MAX_SAVE_BYTES = 1024 * 1024; // Game Boy saves are 32 KB, Gen 3 128 KB, DS 512 KB, plus emulator extras
 const MAX_MONEY = 999_999;
 
 interface LoadedSave {
@@ -28,19 +28,20 @@ function download(bytes: Uint8Array, fileName: string) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-/** Edits a Gen 1, 2 or 3 save from a run in progress, or a start save before it is used. */
+/** Edits a save from a run in progress, or a start save before it is used. */
 export function SaveTools() {
   const inputRef = useRef<HTMLInputElement>(null);
   const [save, setSave] = useState<LoadedSave | null>(null);
   const [boxFainted, setBoxFainted] = useState(true);
   const [money, setMoney] = useState("");
+  const [rareCandies, setRareCandies] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
 
   const load = async (file: File) => {
     setDone(null);
     try {
-      if (file.size > MAX_SAVE_BYTES) throw new Error("This file is too big to be a Gen 1, 2 or 3 save.");
+      if (file.size > MAX_SAVE_BYTES) throw new Error("This file is too big to be a save.");
       const bytes = new Uint8Array(await file.arrayBuffer());
       setSave({ name: file.name, bytes, info: await inspectSave(bytes) });
       setMoney("");
@@ -53,20 +54,25 @@ export function SaveTools() {
 
   const moneyValue = money === "" ? null : Math.min(Math.max(Math.trunc(Number(money)), 0), MAX_MONEY);
   const willBox = boxFainted && (save?.info.fainted ?? 0) > 0;
-  const nothingToDo = !willBox && moneyValue === null;
+  const nothingToDo = !willBox && moneyValue === null && !rareCandies;
 
   const apply = async () => {
     if (!save) return;
     try {
-      const bytes = await editSave(save.bytes, willBox, moneyValue);
+      const bytes = await editSave(save.bytes, willBox, moneyValue, rareCandies);
       // same file name, so the emulator picks the edited save up next to its ROM
       download(bytes, save.name);
       const info = await inspectSave(bytes);
       setSave({ ...save, bytes, info });
       setMoney("");
+      setRareCandies(false);
       setError(null);
       setDone(
-        [willBox && `${save.info.fainted} moved to the PC`, moneyValue !== null && `money set to ${moneyValue.toLocaleString()}`]
+        [
+          willBox && `${save.info.fainted} moved to the PC`,
+          moneyValue !== null && `money set to ${moneyValue.toLocaleString()}`,
+          rareCandies && "Rare Candies added",
+        ]
           .filter(Boolean)
           .join(", "),
       );
@@ -81,19 +87,20 @@ export function SaveTools() {
         Save tools
       </h2>
       <p className="savetools__intro">
-        Drop the .sav of a Gen I, II or III run to move fainted Pokémon into the PC or to change the money. Gen I and II
-        put them into the box that is active in the game. Edit your start save here to begin every run with more
-        money. You get the edited save back under the same name; keep a backup.
+        Load the save of a run (Gen I to V) to move fainted Pokémon into the PC, change the money or add Rare Candies
+        (PC in Gen I to III, Bag in Gen IV and V). Gen I and II use the box that is active in the game, later games
+        the first free slots from box 1. Edit your start save here to begin every run with more money. You get the
+        edited save back under the same name; keep a backup.
       </p>
 
       <div className="savetools__row">
         <button type="button" className="savetools__button" onClick={() => inputRef.current?.click()}>
-          {save ? "Choose another .sav" : "Choose a .sav file"}
+          {save ? "Choose another save" : "Choose a save file"}
         </button>
         <input
           ref={inputRef}
           type="file"
-          accept=".sav"
+          accept=".sav,.dsv"
           className="savetools__input"
           tabIndex={-1}
           aria-hidden="true"
@@ -123,6 +130,10 @@ export function SaveTools() {
               onChange={(event) => setBoxFainted(event.target.checked)}
             />
             Move fainted Pokémon to the PC
+          </label>
+          <label className="savetools__check">
+            <input type="checkbox" checked={rareCandies} onChange={(event) => setRareCandies(event.target.checked)} />
+            Add Rare Candies
           </label>
           <label className="savetools__money">
             Money

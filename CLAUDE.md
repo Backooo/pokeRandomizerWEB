@@ -591,6 +591,13 @@ Done:
     FireRed and Emerald make it loaf around, refuse and "pretend not to notice"; the randomized
     ROMs obey. Vanilla Ruby obeys too (no check, as section 5 says).
 
+- 2026-12-26, seed-1 ROMs from the WASM build with `tools/playtest`: Blue (lab text, starter
+  Pokédex, starter, 99 Rare Candies in the PC), Silver (Elm names all three balls, starter);
+  Pearl, SoulSilver, White and White 2 boot into the professor's intro (same code as their
+  pair partner). The page's ROM badge marks every other release "Not tested in an emulator
+  yet" (`TESTED_ROMS` in `RomBadge.tsx`) and names known version gaps (`VERSION_GAPS`: non-US
+  FRLG keep their beasts).
+
 Not verified:
 - In-game behaviour beyond the runs above: the DP (Route 203) and HGSS (Cherrygrove) rival
   checks, Silver, the FRLG Kanto Dex evolution patch and roamers in-game, Platinum's Giratina

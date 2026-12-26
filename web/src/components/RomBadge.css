@@ -73,6 +73,17 @@
   text-overflow: ellipsis;
 }
 
+.rom-badge__note {
+  font-size: 12px;
+  color: var(--gold);
+  margin-top: 4px;
+}
+
+.rom-badge__note a {
+  color: inherit;
+  text-decoration: underline;
+}
+
 .rom-badge--warn .rom-badge__detail {
   color: var(--danger);
 }

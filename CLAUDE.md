@@ -99,6 +99,7 @@ core/                           Rust crate (cdylib + rlib): wasm-bindgen, crc32f
   src/gen3/spoiler_log.rs       spoiler_log: starters, wild Pokémon per map, statics, trainers
   src/gen3/save.rs              Gen 3 .sav: sections, checksums, money, box fainted Pokémon
 web/                            Vite + React + TypeScript frontend, imports web/src/pkg
+tools/playtest/                 emulator scripts behind section 6's checks (README: setup, runs)
 romentries/gen1..7_offsets.ini  offset data from UPR-FVX (license: section 8); gen1 to gen5 are used
 romentries/texttables/          UPR-FVX character tables: Game Boy (gameboy_jpn + ExtraTableFile),
                                 Generation4/5.tbl
@@ -612,9 +613,6 @@ promises on every version, then new Nuzlocke features.
    - Play-test what the early-game runs don't reach: the DP (Route 203) and HGSS
      (Cherrygrove) rival checks, roamers, FRLG Kanto Dex evolutions, Platinum's Giratina, a
      Gen 2 static Unown (needs a late save or a RAM warp).
-   - Keep the emulator scripts: they live in a temporary folder. Moving them into the repo
-     (Python: PyBoy, py-desmume, libretro.py with mGBA's libretro core; ROMs from `roms/`)
-     makes every check of section 6 rerunnable after a change.
 2. **The same features on every version** (section 1):
    - FRLG: Prof. Oak's starter text still names the original starters. Now testable (FRLG
      ROMs and the mGBA scripts exist). The plan: follow `StarterText[]=[id, map bank, map

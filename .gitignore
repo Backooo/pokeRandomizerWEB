@@ -38,3 +38,6 @@ Thumbs.db
 # Node / Vite
 node_modules/
 dist/
+# Playtest tools: the emulator core and Python caches
+tools/playtest/gba/mgba_libretro.*
+__pycache__/

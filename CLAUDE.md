@@ -70,7 +70,8 @@ core/                           Rust crate (cdylib + rlib): wasm-bindgen, crc32f
                                 overlays, ARM9 (extend_arm9), BLZ, LZ10/LZ11 (lz.rs); save.rs: Gen 4/5
                                 saves for the save tools;
                                 pokemon.rs: Gen 4/5 species pool, scripted statics, trainer walk;
-                                text.rs: Gen 4/5 message decryption, Gen 4 writing;
+                                text.rs: Gen 4/5 message decryption and writing;
+                                type_words.rs: starter texts' type words (HGSS, Gen 5);
                                 spoiler_log.rs: the DS log
   src/gen4/                     Gen 4 randomizers (encounters.rs: DPPt/HGSS wild layouts as
                                 labelled areas, roamers.rs, starter_scripts.rs: rival/tag
@@ -391,8 +392,16 @@ Gen 1/2/4/5 follow the same order in their own `randomize`.
   i + 1 (HGSS also i + 4), DPPt with its Pokédex category (`PokedexSpeciesTextOffset`). UPR
   writes English sentences there; we swap only the name (and category) code sequences, taken
   from the ROM's own name lists, so every language works (`nds::text::replace_all`). The file
-  is written back uncompressed under its own key and the text NARC rebuilt. HGSS keeps the type
-  word.
+  is written back uncompressed under its own key and the text NARC rebuilt.
+- **Type words** (`nds/type_words.rs`, HGSS "the Grass-type Pokémon", Gen 5 below): the new
+  starter's primary type (personal data byte 6) replaces the old one's word, taken from the
+  game's type list: the message file with one string per type (Gen 4: 18 with "???", Gen 5: 17)
+  whose words for the vanilla starters' types stand in their texts (English: DP 565, Pt 624,
+  HGSS 735, BW `TextStrings` 287, B2W2 489; found by content, so other languages work too).
+  Matching ignores case and needs a whole word; the new word takes the old one's case ("GRASS"
+  in the list, "Grass" in the text). A word glued to more letters (German "Pflanzen-") stays.
+  Played: HeartGold's machine says "SILCOON, the Bug-type Pokémon", Black's box shows Fire,
+  Steel and Ice for Numel, Metang and Cubchoo, and the chosen one is received.
 - **Rival lines that name starters** (DP lake string 19, Pt Route 201 string 36: "I'm picking
   this {rival's starter}!") fill the name at runtime from `SystemVars_GetRivalStarter` /
   `GetPlayerCounterpartStarter` (pokeplatinum `system_vars.c`): an if/else on Turtwig, Chimchar
@@ -450,8 +459,13 @@ Gen 1/2/4/5 follow the same order in their own `randomize`.
   inserted commands in a script that blocks the game's start if wrong).
 - **Starter text:** the starter scene (`TextStory` member `StarterLocationTextOffset`) names
   every starter through placeholders the game fills from the species (checked in Black and
-  Black 2 (U)), so the names are right without a patch. Only the type words stay ("The
-  Water-type Pokémon", BW strings 16-18, B2W2 35-37); UPR writes English templates there.
+  Black 2 (U)), so the names are right without a patch. The type words ("The Water-type
+  Pokémon", starter i in BW string 18 - i, B2W2 37 - i, UPR `bw1/bw2StarterTextOffset`) follow
+  the new starters (section 5b, type words); UPR writes English templates there instead.
+- **Writing text (`nds::text::gen5_encrypt`, UPR `PPTxtHandler.saveEntry`):** the first section
+  is rebuilt uncompressed, each string under its old first key (the key rotates left by 3 going
+  forwards); when the data is not a multiple of 4 bytes, the last string gets one more end
+  marker. The section size also goes to header `+4`; later sections move behind it.
 
 ## 5d. Gen 1 and 2 knowledge (from UPR-FVX `Gen1/Gen2RomHandler`; checked on the US ROMs, not played)
 
@@ -581,12 +595,12 @@ Done:
 - py-desmume (DeSmuME 0.9.12, pip; touch needs `touch_set_pos` every frame): seed-1 Diamond,
   Platinum, HeartGold, Black and Black 2 boot into the new-game intro. Black was played to the
   first battle: selection-screen sprites and names, Cheren naming his starter, Bianca's team
-  matched the log; the type word stays vanilla ("The Fire-type Pokémon Metang", roadmap 2).
+  matched the log (since 2026-12-26 the type words follow the starters, section 5b).
   Diamond and Platinum: the briefcase screen (with the patched code) shows all three new
   starters with sprite, name and Pokédex category; Diamond's Starly battle is the static's
   species, Platinum's first rival battle (Route 201) uses the right team variant. HeartGold:
-  Elm's machine shows all three new starters (name and sprite; the type word stays vanilla,
-  roadmap 2), the chosen one is received.
+  Elm's machine shows all three new starters (name, sprite and type word since 2026-12-26), the
+  chosen one is received.
 - libretro.py (pip) with the mGBA libretro core (headless; EWRAM through the core's memory
   maps, party species decrypted as in pret's `GetMonData`, addresses from `pokeemerald.sym`,
   `pokeruby.sym`, `pokesapphire.sym`, `pokefirered.sym`, `pokeleafgreen.sym`). Seed-1 ROMs
@@ -644,8 +658,7 @@ Decided 2026-12-26 (grilling with the maintainer):
 2. **The same features on every version** (section 1):
    - FRLG starter text in other languages: the French and German templates are UPR's own
      (German names a fixed type word); not checked without those ROMs.
-   - The type words in the HGSS and Gen 5 starter texts; the Pokédex area data after wild
-     randomization (UPR `updatePokedexAreaDataDPPt`/`HGSS`/`updatePokedexAreaData`). The B2W2
+   - The Pokédex area data after wild randomization (UPR `updatePokedexAreaDataDPPt`/`HGSS`/`updatePokedexAreaData`). The B2W2
      Habitat List stays vanilla (decided 2026-12-25): UPR's writer is commented out because
      the game crashes when a list gets too many entries, and the list is display only.
 3. **Nuzlocke features:** none open. Skipping the intro was dropped (2026-12-26): the start

@@ -11,6 +11,8 @@ use crate::bytes::{find_unique, read_u16, write_u16};
 use crate::nds::pokemon::{DsTrainer, randomize_statics};
 use crate::nds::spoiler_log::{Area, Place};
 use crate::nds::{NdsRom, NdsView, lz, narc};
+use crate::nds::text::{read_gen5_messages, write_gen5_messages};
+use crate::nds::type_words::swap_starter_types;
 use crate::species_pool::SpeciesPool;
 use crate::rom_registry::gen5::{Gen5Kind, Gen5RomInfo};
 use crate::tables::{GRASS_RATES, Kind, SURFING_RATES, Slot, Table, Width, randomize_tables};
@@ -165,10 +167,11 @@ fn randomize_starters(nds: &mut NdsRom, info: &Gen5RomInfo, pool: &SpeciesPool, 
         let range = scripts.get(member as usize)?;
         (range.start + offset + 2 <= range.end).then_some(range.start + offset)
     };
-    let mut chosen = [0u16; 3];
+    let (mut old, mut chosen) = ([0u16; 3], [0u16; 3]);
     for (n, places) in info.starters.iter().enumerate() {
         let first = places.first().and_then(|&p| at(p)).ok_or("A starter's script offset is outside its file.")?;
-        chosen[n] = pool.pick(read_u16(&nds.bytes, first), rng);
+        old[n] = read_u16(&nds.bytes, first);
+        chosen[n] = pool.pick(old[n], rng);
         for &place in places {
             if let Some(position) = at(place) {
                 write_u16(&mut nds.bytes, position, chosen[n]);
@@ -189,7 +192,24 @@ fn randomize_starters(nds: &mut NdsRom, info: &Gen5RomInfo, pool: &SpeciesPool, 
     }
     // the starter scene's text names them through placeholders the game fills in itself
     replace_starter_graphics(nds, info, chosen);
+    swap_starter_scene_types(nds, info, old, chosen);
     Ok(())
+}
+
+/// The starter scene's "The Grass-type Pokémon" lines, starter `i` in string `last - i`
+/// (UPR-FVX `bw1StarterTextOffset`, `bw2StarterTextOffset`).
+const BW_STARTER_TYPE_TEXT: usize = 18;
+const B2W2_STARTER_TYPE_TEXT: usize = 37;
+
+fn swap_starter_scene_types(nds: &mut NdsRom, info: &Gen5RomInfo, old: [u16; 3], new: [u16; 3]) -> Option<()> {
+    let (story, index) = (info.file("TextStory").ok()?, info.starter_scene_text?);
+    let mut scene = read_gen5_messages(nds.view(), story, index)?;
+    let last = if info.kind == Gen5Kind::BlackWhite { BW_STARTER_TYPE_TEXT } else { B2W2_STARTER_TYPE_TEXT };
+    let places = [[last], [last - 1], [last - 2]];
+    let places = places.each_ref().map(|p| &p[..]);
+    let (stats, types) = (info.file("PokemonStats").ok()?, info.file("TextStrings").ok()?);
+    swap_starter_types(nds.view(), stats, types, true, old, new, &mut scene.strings, places).then_some(())?;
+    write_gen5_messages(nds, story, index, &scene)
 }
 
 /// Sprites per species in the Pokémon graphics NARC: the front sprite comes first, the palette 18th.
@@ -264,6 +284,29 @@ mod real_rom_tests {
             let view = NdsView { bytes: &nds.bytes };
             let info = lookup_rom(&view.game_code(), view.version()).unwrap();
             assert!(replace_starter_graphics(&mut nds, info, [25, 1, 4]).is_some(), "{file}: selection screen");
+        }
+    }
+
+    #[test]
+    #[ignore = "requires the local Black, White, Black 2 and White 2 (U) ROMs"]
+    fn the_starter_scene_names_the_new_starters_types() {
+        use crate::nds::text::{gen5_decrypt, gen5_encrypt, gen5_strings};
+        for file in crate::test_roms::GEN5 {
+            let mut nds = NdsRom::new(crate::read_test_rom(file)).unwrap();
+            let info = lookup_rom(&nds.view().game_code(), nds.view().version()).unwrap();
+            let story = info.file("TextStory").unwrap();
+            let member = nds.view().narc_members(story).unwrap()[info.starter_scene_text.unwrap()].clone();
+            let original = nds.bytes[member].to_vec();
+            let messages = gen5_decrypt(&original).unwrap();
+            let rewritten = gen5_encrypt(&original, &messages).unwrap();
+            assert_eq!(gen5_strings(&rewritten), gen5_strings(&original), "{file}: unchanged strings read back the same");
+            let old = info.starters.clone().map(|places| read_u16(&nds.bytes, nds.view().narc_members(info.file("Scripts").unwrap()).unwrap()[places[0].0 as usize].start + places[0].1));
+            swap_starter_scene_types(&mut nds, info, old, [25, 1, 4]).unwrap();
+            let range = nds.view().narc_members(story).unwrap()[info.starter_scene_text.unwrap()].clone();
+            let scene = gen5_strings(&nds.bytes[range]);
+            let last = if info.kind == Gen5Kind::BlackWhite { BW_STARTER_TYPE_TEXT } else { B2W2_STARTER_TYPE_TEXT };
+            let types: Vec<&str> = (0..3).map(|i| scene[last - i].as_str()).collect();
+            assert_eq!(types, ["The Electric-type Pokémon", "The Grass-type Pokémon", "The Fire-type Pokémon"], "{file}");
         }
     }
 }

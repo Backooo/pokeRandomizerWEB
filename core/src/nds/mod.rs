@@ -10,6 +10,7 @@ pub mod pokemon;
 pub mod save;
 pub mod spoiler_log;
 pub mod text;
+pub mod type_words;
 
 use std::ops::Range;
 

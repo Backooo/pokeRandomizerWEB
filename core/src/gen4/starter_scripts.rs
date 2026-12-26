@@ -6,6 +6,7 @@
 use crate::bytes::{read_u16, read_u32, write_u16};
 use crate::nds::NdsRom;
 use crate::nds::text::{Messages, read_messages, replace_all, write_messages};
+use crate::nds::type_words::swap_starter_types;
 use crate::rom_registry::gen4::{Gen4Kind, Gen4RomInfo};
 
 const TURTWIG: u16 = 387;
@@ -166,6 +167,9 @@ pub fn patch_starter_graphics(overlay: &mut [u8], info: &Gen4RomInfo, starters: 
 /// indices), DPPt with its Pokédex category. Unlike UPR, which writes English sentences, only the
 /// names (and categories) change, so the text stays in the ROM's language. Cosmetic: strings
 /// without the old name stay as they are.
+/// The HGSS selection screen strings naming each starter's type.
+const HGSS_TYPE_TEXTS: [&[usize]; 3] = [&[1, 4], &[2, 5], &[3, 6]];
+
 pub fn rename_starters_in_text(nds: &mut NdsRom, info: &Gen4RomInfo, old: [u16; 3], new: [u16; 3]) -> Option<()> {
     let text = info.text.as_ref()?;
     let path = info.file("Text").ok()?;
@@ -176,7 +180,9 @@ pub fn rename_starters_in_text(nds: &mut NdsRom, info: &Gen4RomInfo, old: [u16; 
     let index = text.starter_screen?;
     let mut screen = read(index)?;
     let entry = |list: &Messages, species: u16| list.strings.get(species as usize).cloned();
-    let mut changed = false;
+    // types first, so a new name can't be taken for a type word; HGSS names them twice
+    let mut changed = hgss
+        && swap_starter_types(nds.view(), info.file("PokemonStats").ok()?, path, false, old, new, &mut screen.strings, HGSS_TYPE_TEXTS);
     for i in 0..3 {
         let mut pairs = vec![(entry(&names, old[i])?, entry(&names, new[i])?)];
         if let Some(categories) = &categories {
@@ -209,6 +215,14 @@ mod real_rom_tests {
             let hgss = info.kind == Gen4Kind::HeartGoldSoulSilver;
             let old = if hgss { [152, 155, 158] } else { [387, 390, 393] };
             assert!(rename_starters_in_text(&mut nds, info, old, [25, 1, 4]).is_some(), "{file}: text");
+            if hgss {
+                let text = &info.text.as_ref().unwrap();
+                let screen = read_messages(nds.view(), info.file("Text").unwrap(), text.starter_screen.unwrap()).unwrap();
+                let screen: Vec<String> = screen.strings.iter().map(|s| crate::nds::text::to_plain(s)).collect();
+                assert!(screen[1].ends_with("PIKACHU,the Electric-type Pokémon?"), "{file}: {}", screen[1]);
+                assert!(screen[5].starts_with("BULBASAUR, the Grass-type Pokémon"), "{file}: {}", screen[5]);
+                assert!(screen[6].starts_with("CHARMANDER, the Fire-type Pokémon"), "{file}: {}", screen[6]);
+            }
             if !hgss {
                 let mut overlay = nds.view().overlay(info.starter_overlay).unwrap();
                 assert!(patch_starter_graphics(&mut overlay, info, [25, 1, 4]), "{file}: selection screen");

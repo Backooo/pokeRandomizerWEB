@@ -32,6 +32,8 @@ pub struct Gen5RomInfo {
     /// `GetRoamerFlagOffsetStartOffset`: the overlay function UPR-FVX patches.
     pub roamer_flag_function: Option<usize>,
     pub text: Option<DsText>,
+    /// `TextStory` member of the starter scene ("The Grass-type Pokémon").
+    pub starter_scene_text: Option<usize>,
 }
 
 impl Gen5RomInfo {
@@ -65,6 +67,7 @@ fn parse_rom_info(section: &str, content: &str) -> Option<Gen5RomInfo> {
         roamer_overlay: ini_number(content, "RoamerOvlNumber").map(|n| n as u32),
         roamer_flag_function: ini_number(content, "GetRoamerFlagOffsetStartOffset"),
         text: ds_text(content),
+        starter_scene_text: ini_number(content, "StarterLocationTextOffset"),
     })
 }
 

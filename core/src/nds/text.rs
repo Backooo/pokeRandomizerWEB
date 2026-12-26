@@ -163,22 +163,38 @@ pub fn gen4_encrypt(messages: &Messages) -> Vec<u8> {
     data
 }
 
+#[cfg(test)]
+pub fn to_plain(chars: &[u16]) -> String {
+    to_text(chars, VARIABLE_GEN4, gen4_table(), false)
+}
+
 pub fn gen4_strings(data: &[u8]) -> Vec<String> {
     let Some(messages) = gen4_decrypt(data) else { return Vec::new() };
     messages.strings.iter().map(|chars| to_text(chars, VARIABLE_GEN4, gen4_table(), false)).collect()
 }
 
+/// A Gen 5 message file's first section: the strings, and each string's first key and unknown
+/// word for writing it back.
+pub struct Gen5Messages {
+    pub strings: Vec<Vec<u16>>,
+    keys: Vec<u16>,
+    unknowns: Vec<u16>,
+}
+
+const GEN5_SECTIONS: usize = 12;
+const GEN5_ENTRY_SIZE: usize = 8;
+
 /// A Gen 5 message file: section count, entry count, section offsets from 12; in the first
-/// section, (u32 offset, u16 length, u16 unknown) per entry. The key comes from the last
-/// character (XOR 0xFFFF) and rotates right by 3 per character, going backwards.
-fn gen5_decrypt(data: &[u8]) -> Option<Vec<Vec<u16>>> {
-    let (sections, count, section) = (u16_at(data, 0)?, u16_at(data, 2)?, u32_at(data, 12)?);
+/// section (u32 size first), (u32 offset, u16 length, u16 unknown) per entry. The key comes
+/// from the last character (XOR 0xFFFF) and rotates right by 3 per character, going backwards.
+pub fn gen5_decrypt(data: &[u8]) -> Option<Gen5Messages> {
+    let (sections, count, section) = (u16_at(data, 0)?, u16_at(data, 2)?, u32_at(data, GEN5_SECTIONS)?);
     if sections == 0 {
         return None;
     }
-    let mut strings = Vec::new();
+    let mut messages = Gen5Messages { strings: Vec::new(), keys: Vec::new(), unknowns: Vec::new() };
     for j in 0..count as usize {
-        let entry = section + 4 + j * 8;
+        let entry = section + 4 + j * GEN5_ENTRY_SIZE;
         let (offset, length) = (u32_at(data, entry)?, u16_at(data, entry + 4)?);
         let start = section + offset;
         let mut chars = (0..length as usize).map(|k| u16_at(data, start + k * 2)).collect::<Option<Vec<u16>>>()?;
@@ -190,14 +206,62 @@ fn gen5_decrypt(data: &[u8]) -> Option<Vec<Vec<u16>>> {
         if chars.first() == Some(&COMPRESSED) {
             chars = decompress(&chars, 16);
         }
-        strings.push(until_end(&chars));
+        messages.strings.push(until_end(&chars));
+        messages.keys.push(key.rotate_left(3));
+        messages.unknowns.push(u16_at(data, entry + 6)?);
     }
-    Some(strings)
+    Some(messages)
+}
+
+/// The file with its first section rebuilt from `messages` (uncompressed, each string under its
+/// old first key), later sections moved behind it (UPR-FVX `PPTxtHandler.saveEntry`).
+pub fn gen5_encrypt(original: &[u8], messages: &Gen5Messages) -> Option<Vec<u8>> {
+    let sections = u16_at(original, 0)? as usize;
+    let first = u32_at(original, GEN5_SECTIONS)?;
+    let old_size = u32_at(original, first)?;
+    let count = messages.strings.len();
+    let mut words: Vec<Vec<u16>> = Vec::new();
+    let mut next_key = 0;
+    for (chars, &key) in messages.strings.iter().zip(&messages.keys) {
+        let mut key = key;
+        words.push(chars.iter().chain([END].iter()).map(|&c| {
+            let word = c ^ key;
+            key = key.rotate_left(3);
+            word
+        }).collect());
+        next_key = key;
+    }
+    // the section stays a multiple of 4 bytes: one more end marker on the last string
+    if words.iter().map(Vec::len).sum::<usize>() % 2 == 1 {
+        words.last_mut()?.push(END ^ next_key);
+    }
+    let header = 4 + count * GEN5_ENTRY_SIZE;
+    let size = header + words.iter().map(|w| w.len() * 2).sum::<usize>();
+    let mut section = Vec::with_capacity(size);
+    section.extend_from_slice(&(size as u32).to_le_bytes());
+    let mut offset = header;
+    for (w, &unknown) in words.iter().zip(&messages.unknowns) {
+        section.extend_from_slice(&(offset as u32).to_le_bytes());
+        section.extend_from_slice(&(w.len() as u16).to_le_bytes());
+        section.extend_from_slice(&unknown.to_le_bytes());
+        offset += w.len() * 2;
+    }
+    section.extend(words.iter().flatten().flat_map(|w| w.to_le_bytes()));
+    let mut data = original.get(..first)?.to_vec();
+    data.extend_from_slice(&section);
+    data.extend_from_slice(original.get(first + old_size..)?);
+    data[4..8].copy_from_slice(&(size as u32).to_le_bytes());
+    for n in 1..sections {
+        let at = GEN5_SECTIONS + n * 4;
+        let moved = u32_at(original, at)? + size - old_size;
+        data[at..at + 4].copy_from_slice(&(moved as u32).to_le_bytes());
+    }
+    Some(data)
 }
 
 pub fn gen5_strings(data: &[u8]) -> Vec<String> {
-    let Some(strings) = gen5_decrypt(data) else { return Vec::new() };
-    strings.iter().map(|chars| to_text(chars, VARIABLE_GEN5, gen5_table(), true)).collect()
+    let Some(messages) = gen5_decrypt(data) else { return Vec::new() };
+    messages.strings.iter().map(|chars| to_text(chars, VARIABLE_GEN5, gen5_table(), true)).collect()
 }
 
 /// Member `index` of the Gen 4 message NARC at `path`.
@@ -208,14 +272,117 @@ pub fn read_messages(view: NdsView, path: &str, index: usize) -> Option<Messages
 
 /// Writes member `index` of the Gen 4 message NARC at `path` back; the NARC is rebuilt.
 pub fn write_messages(nds: &mut NdsRom, path: &str, index: usize, messages: &Messages) -> Option<()> {
+    write_member(nds, path, index, gen4_encrypt(messages))
+}
+
+/// Member `index` of the Gen 5 message NARC at `path`.
+pub fn read_gen5_messages(view: NdsView, path: &str, index: usize) -> Option<Gen5Messages> {
+    let range = view.narc_members(path).ok()?.get(index)?.clone();
+    gen5_decrypt(&view.bytes[range])
+}
+
+/// Writes member `index` of the Gen 5 message NARC at `path` back; the NARC is rebuilt.
+pub fn write_gen5_messages(nds: &mut NdsRom, path: &str, index: usize, messages: &Gen5Messages) -> Option<()> {
+    let view = nds.view();
+    let range = view.narc_members(path).ok()?.get(index)?.clone();
+    let data = gen5_encrypt(&view.bytes[range], messages)?;
+    write_member(nds, path, index, data)
+}
+
+fn write_member(nds: &mut NdsRom, path: &str, index: usize, data: Vec<u8>) -> Option<()> {
     let view = nds.view();
     let id = view.file_by_path(path).ok()?;
     let archive = view.file(id);
     let mut members: Vec<Vec<u8>> = narc::members(archive).ok()?.into_iter().map(|range| archive[range].to_vec()).collect();
-    *members.get_mut(index)? = gen4_encrypt(messages);
+    *members.get_mut(index)? = data;
     let rebuilt = narc::rebuild(archive, &members).ok()?;
     nds.replace_file(id, &rebuilt);
     Some(())
+}
+
+/// One character, through the generation's table (Gen 5 falls back to Unicode).
+fn char_of(c: u16, gen5: bool) -> Option<char> {
+    match (if gen5 { gen5_table() } else { gen4_table() }).get(&c) {
+        Some(text) => {
+            let mut chars = text.chars();
+            chars.next().filter(|_| chars.as_str().is_empty())
+        }
+        None if gen5 => char::from_u32(c as u32),
+        None => None,
+    }
+}
+
+/// The same letter in the other case, if the game has it.
+fn recase(c: u16, upper: bool, gen5: bool) -> u16 {
+    static REVERSE: OnceLock<[HashMap<char, u16>; 2]> = OnceLock::new();
+    let reverse = REVERSE.get_or_init(|| {
+        [gen4_table(), gen5_table()].map(|table| {
+            let mut codes: Vec<(&u16, &&str)> = table.iter().collect();
+            codes.sort();
+            let mut map = HashMap::new();
+            for (&code, text) in codes {
+                let mut chars = text.chars();
+                if let (Some(ch), None) = (chars.next(), chars.next()) {
+                    map.entry(ch).or_insert(code);
+                }
+            }
+            map
+        })
+    });
+    let Some(ch) = char_of(c, gen5) else { return c };
+    let other: Vec<char> = if upper { ch.to_uppercase().collect() } else { ch.to_lowercase().collect() };
+    let [other] = other[..] else { return c };
+    match reverse[usize::from(gen5)].get(&other) {
+        Some(&code) => code,
+        None if gen5 => u16::try_from(other as u32).unwrap_or(c),
+        None => c,
+    }
+}
+
+/// Every whole-word `from`, in any case, becomes `to` in the case of the word it replaces
+/// ("GRASS" from the type list finds "Grass" and puts "Fire"). Letters without case (kana) are
+/// no word boundary, so a word glued to more letters ("Pflanzen-") stays.
+pub fn swap_word(chars: &mut Vec<u16>, from: &[u16], to: &[u16], gen5: bool) -> bool {
+    if from.is_empty() {
+        return false;
+    }
+    let variable = if gen5 { VARIABLE_GEN5 } else { VARIABLE_GEN4 };
+    let lower = |c: u16| recase(c, false, gen5);
+    let is_upper = |c: u16| char_of(c, gen5).is_some_and(char::is_uppercase);
+    let cased = |c: u16| char_of(c, gen5).is_some_and(|ch| ch.is_uppercase() || ch.is_lowercase());
+    let mut out = Vec::with_capacity(chars.len());
+    let mut changed = false;
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i] == variable {
+            let end = (i + 3 + *chars.get(i + 2).unwrap_or(&0) as usize).min(chars.len());
+            out.extend_from_slice(&chars[i..end]);
+            i = end;
+            continue;
+        }
+        let word = chars.get(i..i + from.len());
+        let found = word.is_some_and(|w| w.iter().zip(from).all(|(&a, &b)| lower(a) == lower(b)))
+            && (i == 0 || !cased(chars[i - 1]))
+            && chars.get(i + from.len()).is_none_or(|&c| !cased(c));
+        if !found {
+            out.push(chars[i]);
+            i += 1;
+            continue;
+        }
+        let word = &chars[i..i + from.len()];
+        let all_upper = word.iter().all(|&c| !cased(c) || is_upper(c));
+        let first_upper = is_upper(word[0]);
+        let new: Vec<u16> = to
+            .iter()
+            .enumerate()
+            .map(|(k, &c)| recase(c, all_upper || (k == 0 && first_upper), gen5))
+            .collect();
+        changed |= new != word;
+        out.extend(new);
+        i += from.len();
+    }
+    *chars = out;
+    changed
 }
 
 #[cfg(test)]
@@ -313,6 +480,48 @@ mod tests {
         }
         // the key that makes the last word decrypt to END is the last word ^ END
         assert_eq!(gen5_strings(&data), ["Oshawott♂"]);
+    }
+
+    fn gen4_chars(text: &str) -> Vec<u16> {
+        text.chars().map(gen4_code).collect()
+    }
+
+    fn gen4_code(ch: char) -> u16 {
+        *gen4_table().iter().filter(|(_, t)| t.chars().eq([ch])).map(|(c, _)| c).min().unwrap()
+    }
+
+    #[test]
+    fn type_words_swap_in_the_case_they_stand_in() {
+        let mut text = gen4_chars("CHIKORITA, the Grass-type, likes GRASS; grassy");
+        assert!(swap_word(&mut text, &gen4_chars("GRASS"), &gen4_chars("FIRE"), false));
+        assert_eq!(to_text(&text, VARIABLE_GEN4, gen4_table(), false), "CHIKORITA, the Fire-type, likes FIRE; grassy");
+        let mut glued = gen4_chars("Pflanzen-Pokémon");
+        assert!(!swap_word(&mut glued, &gen4_chars("PFLANZE"), &gen4_chars("FEUER"), false), "not a whole word");
+        let mut gen5: Vec<u16> = "The Water-type Pokémon".encode_utf16().collect();
+        assert!(swap_word(&mut gen5, &"WATER".encode_utf16().collect::<Vec<_>>(), &"PSYCHIC".encode_utf16().collect::<Vec<_>>(), true));
+        assert_eq!(String::from_utf16(&gen5).unwrap(), "The Psychic-type Pokémon");
+    }
+
+    #[test]
+    fn gen5_files_round_trip_and_later_sections_move() {
+        let strings = vec![vec![0x41u16, 0x42], vec![0x43]];
+        let messages = Gen5Messages { strings: strings.clone(), keys: vec![0x1234, 0x0F0F], unknowns: vec![0, 7] };
+        // a file with a second section of four bytes behind the first
+        let mut original = vec![0u8; 20];
+        original[0..2].copy_from_slice(&2u16.to_le_bytes());
+        original[2..4].copy_from_slice(&2u16.to_le_bytes());
+        original[12..16].copy_from_slice(&20u32.to_le_bytes());
+        original.extend_from_slice(&4u32.to_le_bytes()); // an empty first section
+        let second = original.len() as u32;
+        original[16..20].copy_from_slice(&second.to_le_bytes());
+        original.extend_from_slice(&[9, 9, 9, 9]);
+        let data = gen5_encrypt(&original, &messages).unwrap();
+        let back = gen5_decrypt(&data).unwrap();
+        assert_eq!((back.strings, back.keys, back.unknowns), (strings, vec![0x1234, 0x0F0F], vec![0, 7]));
+        let size = read_u32(&data, 20) as usize;
+        assert_eq!(size % 4, 0);
+        assert_eq!(read_u32(&data, 16) as usize, 20 + size);
+        assert_eq!(&data[20 + size..], &[9, 9, 9, 9]);
     }
 
     #[test]

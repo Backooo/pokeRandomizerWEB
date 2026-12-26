@@ -4,7 +4,7 @@ Browser-based Pokémon ROM randomizer, written in Rust (compiled to WASM), aimed
 Nuzlocke players. Everything runs client-side: the ROM never leaves the browser, there
 is no server. An open-source release is planned.
 
-> **Status caveat:** sections 3–6 were checked against the code on 2026-12-25. If
+> **Status caveat:** sections 3–6 were checked against the code on 2026-12-26. If
 > `git log` shows later work, re-check `core/src/` before trusting them.
 
 ---
@@ -34,8 +34,8 @@ is no server. An open-source release is planned.
   `gen4_offsets.ini`: Diamond, Pearl, Platinum, HeartGold, SoulSilver) and Gen 5 (all 28 of
   `gen5_offsets.ini`: Black, White, Black 2, White 2). Gen 1, 2, 4 and 5 are built from
   UPR-FVX's layouts; since 2026-12-25 every randomizer and patch runs against the US ROMs of
-  all generations (section 3, Tests), and one US ROM of each of their game pairs was played
-  by script through the starter choice (section 6).
+  all generations (section 3, Tests), and one US ROM of each of their game pairs (Gen 3: all
+  five) was played by script through the starter choice (section 6).
   The remaining gaps are in section 7.
 
 ## 2. Hard constraints
@@ -166,6 +166,13 @@ Gen 1/2/4/5 follow the same order in their own `randomize`.
   extra filter, used by unique wild Pokémon). Filters stack: legendary kind, then the extra
   filter, then similar strength; when a filter leaves nothing, it is dropped. With none of
   these options on, the draw is exactly the old `species[rng.gen_range(0..len)]` (tested).
+  A species a table must never get (`Table::banned`: Gen 1 Marowak in Pokémon Tower and
+  fishing, FRLG Unown) is no filter: it leaves that table's pool (`SpeciesPool::without`), so
+  no fallback brings it back (until 2026-12-26 unique wild Pokémon could, as the last unused one).
+- **Crash knowledge lives in UPR's setters**, not in its layouts: species bans
+  (`getBannedForWildEncounters`, `getBannedForStaticPokemon`) and patches called from
+  `setEncounters`/`setStaticPokemon`/`setStarters`. Porting a randomizer means porting those
+  too; the three freezes of section 6's 2026-12-26 entry were missed by porting layouts only.
 - `known_seeds_keep_their_output` pins the Emerald (U) output hash for four seeds, the last
   with unique wild Pokémon, similar strength and legendary swaps on. A pure refactor must keep it;
   an intended change updates it in the same commit (the Gen 3 roamers did, 2026-12-24; the
@@ -241,6 +248,11 @@ Gen 1/2/4/5 follow the same order in their own `randomize`.
   `97 28 08 D9` (stones: `bls`); `patch_frlg_kanto_dex_evolutions` turns each into
   `C0 46 xx E0` (`nop; b` with the same offset), only if the pattern occurs exactly once
   (UPR-FVX's constants and rule). Both occur once in FireRed/LeafGreen (U) (not played).
+- **FRLG wild Unown freezes the game** outside the Tanoby Ruins: `GenerateWildMon` takes the
+  letter from `sUnownLetterSlots[mapNum - MONEAN_CHAMBER][slot]`, reads past the table, and
+  rolls personalities until one has that "letter" (pokefirered `wild_encounter.c`). FRLG wild
+  tables ban Unown (`gen3::constants::UNOWN`, as UPR does); vanilla FireRed with Route 1's
+  grass set to Unown froze at the first encounter in mGBA. RSE have no Unown case.
 - **Base stats (all Gen 3):** the ini has `PokemonStats` only for Ruby/Sapphire, so
   `find_base_stats_table` searches for Bulbasaur's entry (`2D 31 31 2D 41 41 0C 03 2D 40`:
   stats 45/49/49/45/65/65, Grass/Poison, catch rate 45, EXP 64); the table starts one 28-byte
@@ -331,6 +343,11 @@ Gen 1/2/4/5 follow the same order in their own `randomize`.
 - **Statics:** `StaticPokemon{}` / `StaticPokemonGameCorner{}` give `Species=[member:offset]` in
   the `Scripts` NARC (u16 each) and optionally `Forme=[...]` (u8, reset to 0); the line's
   comment is the name the spoiler log shows.
+- **Platinum's Distortion World:** the field overlay (`FieldOvlNumber`) picks a wild battle's
+  intro graphic by ground type through a jump table after `23 D8 49 18 79 44 C9 88 09 04 09 14
+  8F 44`; ground 23 (Giratina's battle) takes case `0x3A`, which never sets the graphic, so any
+  species but Giratina crashes there. With statics on, entry 23 becomes `0x30`, the grass case
+  (UPR `patchDistortionWorldGroundCheck`). Checked in Platinum (U)'s table, not played.
 - **Roamers (`gen4/roamers.rs`):** DP compute Cresselia as `0x7A << 2`; the patch writes a
   pc-relative constant (`RoamingPokemonFunctionStartOffset`). Platinum and HGSS apply UPR's IPS
   (`NewRoamerSubroutineTweak`) into an ARM9 grown by `Arm9PatchExtensionSize +
@@ -361,6 +378,9 @@ Gen 1/2/4/5 follow the same order in their own `randomize`.
   and Piplup in the ARM9, so they name the vanilla species. UPR replaces the strings with English
   text instead. Left as it is (maintainer's decision, 2026-12-25: not worth a code patch).
 - **Not done:** Rare Candies, save tools.
+- **Event Pokémon:** per Bulbapedia ("Fateful encounter", "Obedience") Gen 4 has no
+  Mew/Deoxys-style disobedience, the flag only gates events (e.g. Shaymin's Flower Paradise);
+  UPR patches nothing either. Not checked in-game.
 
 ## 5c. Gen 5 knowledge (from UPR-FVX `Gen5RomHandler`; checked on the US ROMs, not played)
 
@@ -429,6 +449,13 @@ Gen 1/2/4/5 follow the same order in their own `randomize`.
 - **Statics:** species bytes at every `StaticPokemon{}` offset. Not touched: Gen 1's ghost
   Marowak. Gen 2 statics clear the three always-flee lists at
   `FleeingDataOffset` (`+0`, `+0xE`, `+0x17`), as UPR does.
+- **Gen 2 Unown:** `ChooseWildEncounter` drops an Unown encounter until a Ruins of Alph puzzle
+  unlocked letters, and `LoadEnemyMon` rerolls a wild Unown's DVs until its letter is unlocked,
+  forever when none is: a static Unown freezes the game. With wild or statics on,
+  `UnownAvailabilityPatchOffsets` turn the `jr nz` into `jr` and the `jr c` into two `nop`s
+  (UPR `patchUnownAvailability`; `Err` on other bytes, `AllowUnown=1` hacks are left alone).
+  In Crystal (PyBoy), Route 29 grass set to Unown gave no encounter unpatched, a frozen black
+  screen with only the first change, and "Wild UNOWN appeared!" with both.
 - **Odd Egg (Crystal, `StaticPokemonOddEggOffset`, 14 × 0x3B bytes: party struct + nickname,
   pairs of normal and shiny):** drawn after the Game Corner, 14 picks as in UPR. The level byte
   (`+31`) must be 5, else `Err`. Hatching recomputes stats but not experience, so `+8` (3 bytes,
@@ -472,7 +499,7 @@ Gen 1/2/4/5 follow the same order in their own `randomize`.
 Done:
 - ROM detection for 45 official Gen 3 releases (12 Ruby, 12 Sapphire, 6 Emerald,
   15 FireRed/LeafGreen: every language and revision with its own `CRC32` in the ini; five
-  Japanese ones are missing, roadmap 6), parsed at runtime from the embedded ini.
+  Japanese ones are missing, roadmap 5), parsed at runtime from the embedded ini.
 - Randomizers: wild encounters, starters, static encounters, trainer teams (including
   Mossdeep Steven); each one can be toggled. Rules: no legendaries, similar strength, unique
   wild Pokémon, legendaries only swap with legendaries.
@@ -486,6 +513,9 @@ Done:
   ZIP, optionally with a copy of a start save per ROM (made before the starter choice, so
   "Continue" starts the next run).
 - Mew and Deoxys obey in Emerald/FRLG when they can come from randomization.
+- Freezes found by comparing with UPR-FVX's setters (2026-12-26), all fixed: a wild Unown in
+  FRLG (banned there), a wild or static Unown in Gen 2 (UPR's two-byte patch), any species but
+  Giratina in Platinum's Distortion World (UPR's intro table patch). Sections 5, 5b, 5d.
 - Roamers in every generation that has them (Gen 3 RSE and US FRLG, Gen 4, Black/White).
 - Spoiler logs for every generation.
 - Gen 1/2: wild encounters (incl. fishing, Gen 2 headbutt and Bug Contest), starters (lab
@@ -512,57 +542,77 @@ Done:
 - py-desmume (DeSmuME 0.9.12, pip; touch needs `touch_set_pos` every frame): seed-1 Diamond,
   Platinum, HeartGold, Black and Black 2 boot into the new-game intro. Black was played to the
   first battle: selection-screen sprites and names, Cheren naming his starter, Bianca's team
-  matched the log; the type word stays vanilla ("The Fire-type Pokémon Metang", roadmap 4).
+  matched the log; the type word stays vanilla ("The Fire-type Pokémon Metang", roadmap 2).
   Diamond and Platinum: the briefcase screen (with the patched code) shows all three new
   starters with sprite, name and Pokédex category; Diamond's Starly battle is the static's
   species, Platinum's first rival battle (Route 201) uses the right team variant. HeartGold:
   Elm's machine shows all three new starters (name and sprite; the type word stays vanilla,
-  roadmap 3), the chosen one is received.
+  roadmap 2), the chosen one is received.
 - libretro.py (pip) with the mGBA libretro core (headless; EWRAM through the core's memory
-  maps, party species decrypted as in pret's `GetMonData`): FireRed (U) seed 1: each ball
-  shows its new starter's sprite (Oak still names the vanilla one, roadmap 1), the rival takes
-  the next starter and battles with the matching team variant, Route 1 wild Pokémon and levels,
-  999 Rare Candies in the PC. Mew obedience: with the party Pokémon's species set to Mew, it
-  loafs around and turns away in vanilla FireRed and obeys in the randomized ROM.
+  maps, party species decrypted as in pret's `GetMonData`, addresses from `pokeemerald.sym`,
+  `pokeruby.sym`, `pokesapphire.sym`, `pokefirered.sym`, `pokeleafgreen.sym`). Seed-1 ROMs
+  built before the FRLG Unown ban, which changed FRLG's wild draws; all matched their logs:
+  - FireRed: each ball shows its new starter's sprite (Oak still names the vanilla one,
+    roadmap 2), the rival takes the next starter and battles with the matching team variant,
+    Route 1 wild Pokémon and levels, 999 Rare Candies in the PC. LeafGreen: the same scenes
+    (MISDREAVUS/GENGAR/TAILLOW, the rival's SURSKIT is the third variant, Route 1, PC).
+  - Emerald, Ruby, Sapphire: Birch's bag names all three starters with their category
+    ("FIRE MOUSE POKéMON CYNDAQUIL") and shows the sprite, the chosen one is received, Route 101
+    wild Pokémon and levels, 999 Rare Candies (Ruby and Sapphire draw the same seed-1 data).
+  - Mew obedience: with the party Pokémon's species set to Mew in a wild battle, vanilla
+    FireRed and Emerald make it loaf around, refuse and "pretend not to notice"; the randomized
+    ROMs obey. Vanilla Ruby obeys too (no check, as section 5 says).
 
 Not verified:
 - In-game behaviour beyond the runs above: the DP (Route 203) and HGSS (Cherrygrove) rival
-  checks, Silver, Ruby/Sapphire/Emerald/LeafGreen by script, the FRLG Kanto Dex evolution
-  patch and roamers in-game, everything past the first battles. No non-English ROM was checked
-  at all.
-- The Mew/Deoxys patch in Emerald in-game (FireRed only; same signature and change).
+  checks, Silver, the FRLG Kanto Dex evolution patch and roamers in-game, Platinum's Giratina
+  battle, a Gen 2 static Unown, everything past the first battles. No non-English ROM was
+  checked at all.
 - The start save in an emulator, and the new download controls in a browser (built and
   type-checked only). The ZIP itself was extracted with `Expand-Archive` and `tar`.
 
 ## 7. Roadmap
 
 A feature is only done when it works on every supported version, or the gap is listed here.
+Order (set 2026-12-26 after the UPR comparison): what can break a run, then what the product
+promises on every version, then new Nuzlocke features.
 
-1. **Close the Gen 3 gaps:**
-   - FRLG: Prof. Oak's starter text still names the original starters. Deliberately not built
-     without a FRLG ROM to test on: it means following `StarterText[]=[id, map bank, map
+1. **Run-breakers, open or unverified:**
+   - UPR differences still to decide: B2W2 Hidden Hollows keep each entry's vanilla gender
+     ratio, while UPR writes one from the new species (female-only 100, male-only and
+     genderless 0, else 30); unknown whether a ratio the species can't have hangs the game or
+     only gives a wrong gender (no Gen 5 decompilation to read). Gen 4 wild Unown: UPR bans
+     it, but nothing freezes: HGSS skips an Unown slot until a puzzle is solved (pokeheartgold
+     `encounter_check.c`), DPPt only limits the letters. A ban would change Gen 4 seeds.
+   - Play-test what the early-game runs don't reach: the DP (Route 203) and HGSS
+     (Cherrygrove) rival checks, roamers, FRLG Kanto Dex evolutions, Platinum's Giratina, a
+     Gen 2 static Unown (needs a late save or a RAM warp).
+   - Keep the emulator scripts: they live in a temporary folder. Moving them into the repo
+     (Python: PyBoy, py-desmume, libretro.py with mGBA's libretro core; ROMs from `roms/`)
+     makes every check of section 6 rerunnable after a change.
+2. **The same features on every version** (section 1):
+   - Rare Candies for Gen 2 (new code: its PC starts empty), Gen 4 and Gen 5; save tools for
+     Gen 4 and 5.
+   - FRLG: Prof. Oak's starter text still names the original starters. Now testable (FRLG
+     ROMs and the mGBA scripts exist). The plan: follow `StarterText[]=[id, map bank, map
      number, person (1-based), [pointer path], template]` through the map's object events
      (script pointer at `people + (person-1)*24 + 16`, then read a pointer at each path step
-     but the last; the text pointer sits at the last step), encoding the text (36 characters
-     per line) and repointing into free space when it gets longer. A mistake there breaks
-     the very first scene, while the wrong name is only cosmetic.
-2. **Nuzlocke features**, easiest first:
+     but the last; the text pointer sits at the last step), encode the text (36 characters
+     per line) and repoint into free space when it gets longer. A mistake there breaks the
+     very first scene, while the wrong name is only cosmetic.
+   - The type words in the HGSS and Gen 5 starter texts; the Pokédex area data after wild
+     randomization (UPR `updatePokedexAreaDataDPPt`/`HGSS`/`updatePokedexAreaData`). The B2W2
+     Habitat List stays vanilla (decided 2026-12-25): UPR's writer is commented out because
+     the game crashes when a list gets too many entries, and the list is display only.
+3. **Nuzlocke features**, easiest first:
    - stretch: skip the intro and pre-fill name/gender. The start save already covers every run
      after the first; a real patch changes control flow (Birch's speech is C code, the starter
      choice a Route 101 script), so it needs research and in-emulator testing per version.
-3. **Gen 4 gaps:** play-test in an emulator first. Missing: Rare Candies, save tools, HGSS's type word
-   in the starter text, the Pokédex area data after wild randomization (UPR `updatePokedexAreaDataDPPt`/`HGSS`).
-   Event Pokémon: per Bulbapedia ("Fateful encounter", "Obedience") Gen 4 has no
-   Mew/Deoxys-style disobedience, the flag only gates events (e.g. Shaymin's Flower Paradise);
-   UPR patches nothing either. Not checked in-game.
-4. **Gen 5 gaps:** play-test in an emulator first. Missing like Gen 4: Rare Candies, save tools; the
-   type words in the starter text; the Pokédex area data (UPR `updatePokedexAreaData`). The
-   B2W2 Habitat List stays vanilla (decided 2026-12-25): UPR's writer is commented out because
-   the game crashes when a list gets too many entries, and the list is display only.
-5. **Gen 1/2 gaps:** Red and Crystal were played up to the first route (section 6); Yellow,
-   Gold/Silver and later parts (trainers, statics, the Odd Egg, Game Corner) not. Gen 2 has no Rare Candy option: its PC starts empty (pokecrystal `_ResetWRAM` only clears
-   the lists), so there is no item to swap, and adding one means new code.
-6. **Releases the inis don't cover** (No-Intro lists, checked 2026-12-25 against mGBA's
+4. **Verification breadth:** Silver and the later parts of the GBC games (trainers, statics,
+   the Odd Egg, Game Corner) were not played; Gen 2 has no Rare Candy option (item 2). No
+   non-English ROM was checked at runtime: without those ROMs, the inis and the pattern
+   checks (`Err` on unexpected bytes) are all there is.
+5. **Releases the inis don't cover** (No-Intro lists, checked 2026-12-25 against mGBA's
    `nointro.dat` and libretro-database's DS and GBC dats; they show "Unknown ROM", in UPR too):
    Gen 1 Japanese Red Rev 1, Green Rev 1, Yellow Rev 1-3; Crystal (Australia); Gen 3 Japanese
    Ruby/Sapphire Rev 1, LeafGreen Rev 1 and the Ruby/Sapphire Pokémon Box editions; Gen 4

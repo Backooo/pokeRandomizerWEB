@@ -39,8 +39,8 @@ pub enum Kind {
 pub struct Table {
     pub kind: Kind,
     pub slots: Vec<Slot>,
-    /// A species this table must not get (Gen 1: Marowak in Pokémon Tower, where the game
-    /// treats it as the ghost).
+    /// A species this table must not get (Gen 1: Marowak in Pokémon Tower and fishing, where
+    /// the game treats it as the ghost; FRLG: Unown, which freezes outside the Tanoby Ruins).
     pub banned: Option<u16>,
 }
 
@@ -122,15 +122,15 @@ fn write_species(rom: &mut [u8], slot: Slot, species: u16) {
 /// species in two tables while the pool lasts, each original species in a table keeps one
 /// replacement.
 pub fn randomize_tables(rom: &mut [u8], tables: &[Table], pool: &SpeciesPool, rng: &mut StdRng, unique: bool) {
+    // a banned species leaves the pool, so no fallback (legendary kind, used up) can bring it back
+    let banned_pool = |table: &Table| table.banned.map(|banned| pool.without(banned));
     if !unique {
         for table in tables {
+            let without = banned_pool(table);
+            let pool = without.as_ref().unwrap_or(pool);
             for &slot in &table.slots {
                 let original = read_species(rom, slot);
-                let species = match table.banned {
-                    Some(banned) => pool.pick_where(original, rng, |s| s != banned),
-                    None => pool.pick(original, rng),
-                };
-                write_species(rom, slot, species);
+                write_species(rom, slot, pool.pick(original, rng));
             }
         }
         return;
@@ -139,16 +139,18 @@ pub fn randomize_tables(rom: &mut [u8], tables: &[Table], pool: &SpeciesPool, rn
     ordered.sort_by_key(|t| t.kind); // stable: map order stays within a kind
     let mut used: HashSet<u16> = HashSet::new();
     for table in ordered {
+        let without = banned_pool(table);
+        let pool = without.as_ref().unwrap_or(pool);
         let mut replacements: Vec<(u16, u16)> = Vec::new();
         for &slot in &table.slots {
             let original = read_species(rom, slot);
             let replacement = match replacements.iter().find(|(o, _)| *o == original) {
                 Some(&(_, r)) => r,
                 None => {
-                    if used.len() >= pool.species().len() {
+                    if pool.species().iter().all(|s| used.contains(s)) {
                         used.clear();
                     }
-                    let r = pool.pick_where(original, rng, |s| !used.contains(&s) && Some(s) != table.banned);
+                    let r = pool.pick_where(original, rng, |s| !used.contains(&s));
                     used.insert(r);
                     replacements.push((original, r));
                     r
@@ -213,6 +215,22 @@ mod tests {
         randomize_tables(&mut rom, &tables, &pool, &mut StdRng::seed_from_u64(1), false);
         for slot in tables.iter().flat_map(|t| &t.slots) {
             assert!([7, 8].contains(&read_species(&rom, *slot)));
+        }
+    }
+
+    #[test]
+    fn a_banned_species_never_lands_in_its_table_even_when_it_is_the_last_one_unused() {
+        // 7 goes to the surf table first; the grass tables then have only the banned 8 unused
+        let pool = SpeciesPool::uniform(vec![7, 8]);
+        for unique in [false, true] {
+            for seed in 0..20 {
+                let (mut rom, mut tables) = tables();
+                for table in &mut tables {
+                    table.banned = (table.kind == Kind::Grass).then_some(8);
+                }
+                randomize_tables(&mut rom, &tables, &pool, &mut StdRng::seed_from_u64(seed), unique);
+                assert!(tables[1..].iter().flat_map(|t| &t.slots).all(|s| read_species(&rom, *s) == 7), "seed {seed}");
+            }
         }
     }
 }

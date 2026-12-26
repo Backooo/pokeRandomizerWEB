@@ -25,6 +25,13 @@ const HGSS_CRIES_PREFIX: [u8; 32] = [
     0x00, 0xE0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xE0, 0x00, 0x00, 0x00, 0x00, 0x02, 0x00,
 ];
 
+/// Platinum's field overlay picks a wild battle's intro graphic by ground type through a jump
+/// table right after this code (UPR-FVX `distortionWorldGroundCheckPrefix`).
+const INTRO_JUMP_TABLE_PREFIX: [u8; 14] = [0x23, 0xD8, 0x49, 0x18, 0x79, 0x44, 0xC9, 0x88, 0x09, 0x04, 0x09, 0x14, 0x8F, 0x44];
+/// The Distortion World's ground type, and the low byte of the grass case's table entry.
+const DISTORTION_WORLD_GROUND: usize = 23;
+const GRASS_INTRO_CASE: u8 = 0x30;
+
 pub fn species_pool(rom: &[u8], info: &Gen4RomInfo, options: &Options) -> Result<SpeciesPool, String> {
     crate::nds::pokemon::species_pool(rom, info.file("PokemonStats")?, POKEMON_COUNT, options)
 }
@@ -47,6 +54,9 @@ pub fn randomize(rom: Vec<u8>, seed: u64, options: &Options, info: &Gen4RomInfo,
     }
     if options.randomize_static_encounters {
         randomize_statics(&mut nds, info.file("Scripts")?, &info.statics, pool, &mut rng)?;
+        if info.kind == Gen4Kind::Platinum {
+            patch_distortion_world_intro(&mut nds, info)?;
+        }
     }
     if options.randomize_trainer_battles {
         randomize_trainers(&mut nds, info, pool, &mut rng)?;
@@ -56,6 +66,18 @@ pub fn randomize(rom: Vec<u8>, seed: u64, options: &Options, info: &Gen4RomInfo,
         roamers::randomize_roamers(&mut nds, info, pool, &mut rng)?;
     }
     Ok(nds.bytes)
+}
+
+/// The Distortion World's ground type never sets the battle intro graphic: Giratina's own intro
+/// hides that, any other species there crashes the game. Like UPR's
+/// `patchDistortionWorldGroundCheck`, its case takes the grass branch.
+fn patch_distortion_world_intro(nds: &mut NdsRom, info: &Gen4RomInfo) -> Result<(), String> {
+    let overlay = info.field_overlay.ok_or("The ini names no field overlay for Platinum.")?;
+    let mut data = nds.view().overlay(overlay)?;
+    let table = find_unique(&data, &INTRO_JUMP_TABLE_PREFIX).ok_or("The battle intro table isn't in the field overlay.")?
+        + INTRO_JUMP_TABLE_PREFIX.len();
+    *data.get_mut(table + 2 * DISTORTION_WORLD_GROUND).ok_or("The battle intro table ends early.")? = GRASS_INTRO_CASE;
+    nds.write_overlay(overlay, &data)
 }
 
 /// DPPt: three species, 4 bytes apart, in the starter overlay, which also draws them.
@@ -174,5 +196,22 @@ mod tests {
             assert_eq!(read_u16(&overlay, 0x1BC0 + i * 4), 1);
         }
         assert!(crate::nds::is_nds(&rom.bytes));
+    }
+
+    #[test]
+    #[ignore = "requires the local Platinum (U) ROM"]
+    fn the_distortion_world_intro_takes_the_grass_case_in_the_real_rom() {
+        let mut nds = NdsRom::new(crate::read_test_rom(crate::test_roms::GEN4[2])).unwrap();
+        let info = crate::rom_registry::gen4::lookup_rom("CPUE", 0).unwrap();
+        let overlay = info.field_overlay.unwrap();
+        let before = nds.view().overlay(overlay).unwrap();
+        let table = find_unique(&before, &INTRO_JUMP_TABLE_PREFIX).unwrap() + INTRO_JUMP_TABLE_PREFIX.len();
+        let entry = |data: &[u8], ground: usize| read_u16(data, table + 2 * ground);
+        // grass (ground 0) takes 0x30; the Distortion World shares 0x3A with the cases before it
+        assert_eq!((entry(&before, 0), entry(&before, DISTORTION_WORLD_GROUND)), (0x30, 0x3A));
+        patch_distortion_world_intro(&mut nds, info).unwrap();
+        let after = nds.view().overlay(overlay).unwrap();
+        assert_eq!(entry(&after, DISTORTION_WORLD_GROUND), 0x30);
+        assert_eq!(entry(&after, DISTORTION_WORLD_GROUND - 1), 0x3A, "only the Distortion World's case changes");
     }
 }

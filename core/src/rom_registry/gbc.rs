@@ -36,6 +36,9 @@ pub struct GbcRomInfo {
     pub trainer_table: usize,
     pub trainers_per_class: Vec<usize>,
     pub fleeing_data: Option<usize>,
+    /// Gen 2 `UnownAvailabilityPatchOffsets`: the wild encounter's `jr nz` past the Unown check
+    /// and the `jr c` that rerolls a locked Unown letter in battle.
+    pub unown_checks: Option<[usize; 2]>,
     /// Gen 1: the item byte of `ld a, POTION` in the code that fills the new-game PC.
     pub pc_potion: Option<usize>,
     /// Each static encounter's name (the ini's comment) and species byte offsets (not the Game
@@ -117,6 +120,10 @@ fn parse_rom_info(section: &str, content: &str, generation: u8) -> Option<GbcRom
         trainer_table: hex("TrainerDataTableOffset")?,
         trainers_per_class: parse_field(content, "TrainerDataClassCounts").map(list).unwrap_or_default(),
         fleeing_data: hex("FleeingDataOffset"),
+        // `AllowUnown=1` marks hacks that already allow it
+        unown_checks: parse_field(content, "UnownAvailabilityPatchOffsets")
+            .filter(|_| hex("AllowUnown") != Some(1))
+            .and_then(|v| list(v).try_into().ok()),
         pc_potion: hex("PCPotionOffset").filter(|&o| o != 0),
         statics: species_lists("StaticPokemon{}="),
         game_corner: species_lists("StaticPokemonGameCorner{}=").into_iter().map(|(_, o)| o).filter(|offsets| offsets.len() > 1).collect(),
@@ -226,6 +233,8 @@ mod tests {
                 assert!(info.internal_pokemon_count >= 151 && info.pokedex_order != 0, "{}", info.name);
             } else {
                 assert!(info.fishing != 0 && info.headbutt_areas > 0 && info.bug_contest != 0, "{}", info.name);
+                // only the SpeedChoice hack already lets Unown appear (`AllowUnown=1`)
+                assert_eq!(info.unown_checks.is_none(), info.name.contains("SpeedChoice"), "{}: Unown checks", info.name);
                 assert!(info.map_headers != 0 && info.landmarks != 0 && info.landmark_count > 0, "{}: map names", info.name);
             }
         }

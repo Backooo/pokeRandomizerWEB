@@ -25,6 +25,10 @@ const RARE_CANDY: u8 = 0x28; // Gen 1 item ID
 const MAX_ITEM_STACK: u8 = 99;
 const LD_A: u8 = 0x3E; // ld a, n
 const LD_ADDRESS_A: u8 = 0xEA; // ld [nn], a
+const JR: u8 = 0x18;
+const JR_NZ: u8 = 0x20;
+const JR_C: u8 = 0x38;
+const NOP: u8 = 0x00;
 const TEXT_END: u8 = 0x50; // "@"
 const TEXT_SPACE: u8 = 0x7F;
 /// Pokémon Tower's maps in Gen 1, where a wild Marowak would be the ghost.
@@ -309,6 +313,21 @@ fn give_rare_candies(rom: &mut [u8], item: usize) -> Result<(), String> {
     Ok(())
 }
 
+/// Gen 2 lets wild Unown appear only once a Ruins of Alph puzzle unlocked letters, and a wild
+/// battle rerolls the DVs until the letter is unlocked: with none unlocked, a randomized wild or
+/// static Unown freezes the game (pokecrystal `ChooseWildEncounter`, `LoadEnemyMon`). Like UPR's
+/// `patchUnownAvailability`, the check jumps unconditionally and the reroll becomes two `nop`s.
+fn allow_unown(rom: &mut [u8], [check, reroll]: [usize; 2]) -> Result<(), String> {
+    let original = rom.get(check) == Some(&JR_NZ) && rom.get(reroll) == Some(&JR_C);
+    let patched = rom.get(check) == Some(&JR) && rom.get(reroll..reroll + 2) == Some(&[NOP, NOP][..]);
+    if !(original || patched) {
+        return Err("The Unown checks aren't where the ini says.".into());
+    }
+    rom[check] = JR;
+    rom[reroll..reroll + 2].fill(NOP);
+    Ok(())
+}
+
 /// A species' name from the ROM's name table, without its terminator. Gen 1 indexes the table by
 /// internal ID, Gen 2 by Pokédex number; both are the species byte.
 fn pokemon_name(rom: &[u8], info: &GbcRomInfo, species: u8) -> Result<Vec<u8>, String> {
@@ -425,6 +444,11 @@ pub fn randomize(mut rom: Vec<u8>, seed: u64, options: &Options, info: &GbcRomIn
             randomize_odd_eggs(&mut rom, info, odd_eggs, pool, &mut rng)?;
         }
     }
+    if (options.randomize_wild_pokemon || options.randomize_static_encounters)
+        && let Some(checks) = info.unown_checks
+    {
+        allow_unown(&mut rom, checks)?;
+    }
     if options.rare_candies_in_pc
         && let Some(item) = info.pc_potion
     {
@@ -438,6 +462,30 @@ pub fn randomize(mut rom: Vec<u8>, seed: u64, options: &Options, info: &GbcRomIn
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_unown_checks_are_patched_once_and_only_where_expected() {
+        let mut rom = vec![JR_NZ, 0x05, JR_C, 0xF0, 0x00];
+        allow_unown(&mut rom, [0, 2]).unwrap();
+        assert_eq!(rom, [JR, 0x05, NOP, NOP, 0x00]);
+        allow_unown(&mut rom, [0, 2]).unwrap(); // a randomized ROM randomized again
+        assert_eq!(rom, [JR, 0x05, NOP, NOP, 0x00]);
+
+        let mut other = vec![JR_NZ, 0x05, 0x3E, 0xF0, 0x00];
+        assert!(allow_unown(&mut other, [0, 2]).is_err());
+        assert!(allow_unown(&mut other, [0, 4]).is_err(), "the reroll runs past the ROM");
+        assert_eq!(other, [JR_NZ, 0x05, 0x3E, 0xF0, 0x00]);
+    }
+
+    #[test]
+    #[ignore = "requires the local Gold, Silver and Crystal (U) ROMs"]
+    fn the_unown_checks_sit_where_the_ini_says_in_the_real_roms() {
+        for file in &crate::test_roms::GAME_BOY[2..] {
+            let mut rom = crate::read_test_rom(file);
+            let info = crate::rom_registry::gbc::lookup_rom(&rom).unwrap();
+            allow_unown(&mut rom, info.unown_checks.unwrap()).unwrap();
+        }
+    }
 
     #[test]
     fn pointers_resolve_inside_the_bank_that_holds_them() {

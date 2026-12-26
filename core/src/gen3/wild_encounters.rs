@@ -89,7 +89,8 @@ pub fn read_all_headers(rom: &[u8], start_offset: usize) -> Vec<WildPokemonHeade
 
 /// Every map's slots as encounter tables, map by map: land, water, Rock Smash, fishing. Unique
 /// wild Pokémon then goes by kind, grass first, where a Nuzlocke's first encounter usually is.
-pub fn encounter_tables(rom: &[u8], table_offset: usize) -> Vec<Table> {
+/// `banned` is a species no slot may get (FRLG: Unown).
+pub fn encounter_tables(rom: &[u8], table_offset: usize, banned: Option<u16>) -> Vec<Table> {
     let kinds = [Kind::Grass, Kind::Surfing, Kind::RockSmash, Kind::Fishing];
     let mut tables = Vec::new();
     for header in read_all_headers(rom, table_offset) {
@@ -98,7 +99,7 @@ pub fn encounter_tables(rom: &[u8], table_offset: usize) -> Vec<Table> {
             let slots_offset = read_info(rom, info_offset as usize).wild_pokemon_offset as usize;
             // 4 bytes per slot: min level, max level, u16 species
             let slots = (0..count).map(|i| Slot { offset: slots_offset + i * 4 + 2, width: Width::U16 }).collect();
-            tables.push(Table { kind, slots, banned: None });
+            tables.push(Table { kind, slots, banned });
         }
     }
     tables
@@ -116,7 +117,7 @@ mod tests {
     use crate::tables::randomize_tables;
 
     fn randomize(rom: &mut [u8], pool: &SpeciesPool, seed: u64, unique: bool) {
-        let tables = encounter_tables(rom, 0x552D48);
+        let tables = encounter_tables(rom, 0x552D48, None);
         randomize_tables(rom, &tables, pool, &mut StdRng::seed_from_u64(seed), unique);
     }
 

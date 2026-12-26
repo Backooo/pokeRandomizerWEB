@@ -5,7 +5,7 @@
 
 use std::collections::BTreeMap;
 
-use super::{BANK_SIZE, LD_A, LD_ADDRESS_A, pokemon_name};
+use super::{BANK_SIZE, LD_A, LD_ADDRESS_A, NOP, pokemon_name};
 use crate::rom_registry::gbc::{GbcRomInfo, StarterDex};
 
 const TEXT_START: u8 = 0x00;
@@ -16,7 +16,6 @@ const QUESTION_MARK: u8 = 0xE6;
 const SO_YOU_WANT: [u8; 12] = [0x92, 0xAE, 0xE7, 0x7F, 0x98, 0xAE, 0xB4, 0x7F, 0xB6, 0xA0, 0xAD, 0xB3];
 const JP: u8 = 0xC3;
 const XOR_A: u8 = 0xAF;
-const NOP: u8 = 0x00;
 
 /// Gen 1: "So! You want / NAME?" over "So! You want the / fire #MON, / CHARMANDER?" (pokered
 /// `text/OaksLab.asm`). Gen 2: "NAME?" where the text names the starter, after a line break.

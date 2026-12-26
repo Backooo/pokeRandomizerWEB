@@ -346,7 +346,7 @@ fn gen3_pool(rom: &[u8], rom_info: &RomInfo, options: &Options) -> Result<Specie
 fn randomize_gen3(mut rom: Vec<u8>, seed: u64, options: &Options, rom_info: &RomInfo, pool: &SpeciesPool) -> Result<Vec<u8>, String> {
     let mut rng = StdRng::seed_from_u64(seed);
     if options.randomize_wild_pokemon {
-        let tables = encounter_tables(&rom, rom_info.wild_pokemon_table_offset as usize);
+        let tables = encounter_tables(&rom, rom_info.wild_pokemon_table_offset as usize, rom_info.is_frlg.then_some(gen3::constants::UNOWN));
         tables::randomize_tables(&mut rom, &tables, pool, &mut rng, options.unique_wild_pokemon);
     }
     if options.randomize_starter {
@@ -582,6 +582,23 @@ mod tests {
         }
     }
 
+    #[test]
+    #[ignore = "requires the local FireRed and LeafGreen (U) ROMs"]
+    fn frlg_wild_pokemon_never_become_unown() {
+        for file in [test_roms::FIRERED_U, test_roms::LEAFGREEN_U] {
+            let rom = read_test_rom(file);
+            let info = lookup_rom(hash(&rom)).unwrap();
+            let tables = encounter_tables(&rom, info.wild_pokemon_table_offset as usize, None);
+            let unown_slots = |rom: &[u8]| tables.iter().flat_map(|t| &t.slots).filter(|s| species_at(rom, s.offset) == gen3::constants::UNOWN).count();
+            assert!(unown_slots(&rom) > 0, "{file}: the Tanoby Ruins hold Unown");
+            for seed in 0..20 {
+                let mut options = Options::new();
+                options.unique_wild_pokemon = seed % 2 == 1;
+                assert_eq!(unown_slots(&randomize_rom(rom.clone(), seed, options).unwrap()), 0, "{file}, seed {seed}");
+            }
+        }
+    }
+
     fn species_at(rom: &[u8], offset: usize) -> u16 {
         u16::from_le_bytes([rom[offset], rom[offset + 1]])
     }
@@ -603,7 +620,7 @@ mod tests {
         let entry_size = info.trainer_entry_size as usize;
         let trainer_count = info.trainer_count as usize;
 
-        let wild_tables = encounter_tables(&rom, wild_offset);
+        let wild_tables = encounter_tables(&rom, wild_offset, None);
         tables::randomize_tables(&mut rom, &wild_tables, &forced, &mut rng, false);
         randomize_starters(&mut rom, starter_offset, &forced, &mut rng);
         randomize_static_encounters(&mut rom, &info.static_encounters, &forced, &mut rng);

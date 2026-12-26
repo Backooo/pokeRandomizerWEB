@@ -34,6 +34,16 @@ impl SpeciesPool {
         &self.species
     }
 
+    /// The same pool without `banned`, for places that must never get it (unless it is all there is).
+    pub fn without(&self, banned: u16) -> SpeciesPool {
+        let species: Vec<u16> = self.species.iter().copied().filter(|&s| s != banned).collect();
+        SpeciesPool {
+            species: if species.is_empty() { self.species.clone() } else { species },
+            base_stat_totals: self.base_stat_totals.clone(),
+            legendaries: self.legendaries.clone(),
+        }
+    }
+
     /// Picks the replacement for `original`.
     pub fn pick(&self, original: u16, rng: &mut StdRng) -> u16 {
         match self.legendaries {

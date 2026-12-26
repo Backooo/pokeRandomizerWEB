@@ -22,6 +22,8 @@ pub struct Gen4RomInfo {
     /// `File<Name>=<path, crc>` entries: name and path in the ROM's file system.
     files: Vec<(String, String)>,
     pub starter_overlay: u32,
+    /// `FieldOvlNumber` (Platinum and HGSS): the overlay with the battle intro jump table.
+    pub field_overlay: Option<u32>,
     /// Diamond/Pearl/Platinum only; HeartGold/SoulSilver keep their starters in the ARM9.
     pub starter_offset: Option<usize>,
     pub statics: Vec<DsStatic>,
@@ -71,6 +73,7 @@ fn parse_rom_info(section: &str, content: &str) -> Option<Gen4RomInfo> {
         kind,
         files: ds_files(content),
         starter_overlay: parse_field(content, "StarterPokemonOvlNumber")?.parse().ok()?,
+        field_overlay: parse_field(content, "FieldOvlNumber").and_then(|n| n.parse().ok()),
         starter_offset: parse_field(content, "StarterPokemonOffset").map(|o| crate::ini::parse_hex_u32(o) as usize),
         statics: ds_statics(content, &["StaticPokemon{}=", "StaticPokemonGameCorner{}="]),
         honey_trees,

@@ -432,7 +432,9 @@ Gen 1/2/4/5 follow the same order in their own `randomize`.
   `OS_Terminate`). Vanilla can't get there: the starter is a regional species. Reproduced in
   DeSmuME with vanilla Diamond and a save whose only seen species are Pidgeotto, Smeargle and
   Celebi; marking Starly seen makes it open. UPR has no fix (its National Dex tweak doesn't
-  change the dex mode). HGSS and Gen 5 not checked.
+  change the dex mode). Fix: DP's lake Starly (`DP_LAKE_STARLY`, the first battle) stays
+  vanilla, so Starly is always seen before the Pokédex; Platinum's ini doesn't list that
+  battle, and its Route 201 rival battle comes first anyway. HGSS and Gen 5 not checked.
 - **Event Pokémon:** per Bulbapedia ("Fateful encounter", "Obedience") Gen 4 has no
   Mew/Deoxys-style disobedience, the flag only gates events (e.g. Shaymin's Flower Paradise);
   UPR patches nothing either. Not checked in-game.
@@ -646,7 +648,7 @@ Done:
   yet" (`TESTED_ROMS` in `RomBadge.tsx`) and names known version gaps (`VERSION_GAPS`: non-US
   FRLG keep their beasts).
 - Diamond's Pokédex area page follows the randomized wild data (section 5b). On the way: an
-  empty regional Pokédex crashes DPPt (section 5b, roadmap 1).
+  empty regional Pokédex crashes DPPt (section 5b), fixed for DP in 0.3.0.
 
 Not verified:
 - In-game behaviour beyond the runs above: the DP (Route 203) and HGSS (Cherrygrove) rival
@@ -674,11 +676,10 @@ Decided 2026-12-26 (grilling with the maintainer):
 - The seed promise holds within one app version (section 4).
 
 1. **Run-breakers, open or unverified:**
-   - Opening the Pokédex before any regional species was seen halts DPPt (section 5b). With
-     random starters and statics, a DP player has seen only the starter and the lake
-     Pokémon before getting the Pokédex, so it is likely. Needs a decision: mark one regional
-     species seen in a script, keep starters regional, or patch the Pokédex code. Check
-     whether HGSS (Johto dex) and Gen 5 (BW: only Unova species) crash the same way.
+   - Opening the Pokédex before any regional species was seen halts DPPt (section 5b; DP
+     fixed by keeping the lake Starly, 2026-12-26). Check whether HGSS (Johto dex; only the
+     starter is certain before the Pokédex) and Gen 5 (BW: only Unova species) crash the
+     same way.
    - Gen 4 wild Unown is banned as in UPR (decided 2026-12-26), though nothing freezes: HGSS
      skips an Unown slot until a puzzle is solved (pokeheartgold `encounter_check.c`), DPPt
      only limits the letters. B2W2 Hidden Hollows follow UPR's species list and gender rule

@@ -13,6 +13,7 @@ use crate::Options;
 use crate::bytes::{find_unique, read_u16, write_u16};
 use crate::nds::pokemon::{DsTrainer, randomize_statics};
 use crate::nds::{NdsRom, NdsView};
+use crate::rom_registry::DsStatic;
 use crate::rom_registry::gen4::{Gen4Kind, Gen4RomInfo};
 use crate::species_pool::SpeciesPool;
 use crate::tables::randomize_tables;
@@ -31,6 +32,9 @@ const HGSS_CRIES_PREFIX: [u8; 32] = [
 const INTRO_JUMP_TABLE_PREFIX: [u8; 14] = [0x23, 0xD8, 0x49, 0x18, 0x79, 0x44, 0xC9, 0x88, 0x09, 0x04, 0x09, 0x14, 0x8F, 0x44];
 /// The Distortion World's ground type, and the low byte of the grass case's table entry.
 const DISTORTION_WORLD_GROUND: usize = 23;
+/// DP's first battle stays vanilla: opening the Pokédex with no regional species seen crashes
+/// the game, and before the Pokédex only this battle and the (random) starter are certain.
+const DP_LAKE_STARLY: &str = "Starly";
 const GRASS_INTRO_CASE: u8 = 0x30;
 
 pub fn species_pool(rom: &[u8], info: &Gen4RomInfo, options: &Options) -> Result<SpeciesPool, String> {
@@ -55,7 +59,8 @@ pub fn randomize(rom: Vec<u8>, seed: u64, options: &Options, info: &Gen4RomInfo,
         starter_scripts::rename_starters_in_text(&mut nds, info, old, new);
     }
     if options.randomize_static_encounters {
-        randomize_statics(&mut nds, info.file("Scripts")?, &info.statics, pool, &mut rng)?;
+        let keep_vanilla = |s: &&DsStatic| info.kind == Gen4Kind::DiamondPearl && s.name == DP_LAKE_STARLY;
+        randomize_statics(&mut nds, info.file("Scripts")?, info.statics.iter().filter(|s| !keep_vanilla(s)), pool, &mut rng)?;
         if info.kind == Gen4Kind::Platinum {
             patch_distortion_world_intro(&mut nds, info)?;
         }
@@ -175,6 +180,23 @@ mod tests {
         }
         builder.overlays[info.starter_overlay as usize] = (starter_overlay, true);
         (NdsRom::new(builder.build()).unwrap(), info)
+    }
+
+    #[test]
+    #[ignore]
+    fn diamonds_lake_starly_stays_and_the_other_statics_change() {
+        let vanilla = NdsRom::new(crate::read_test_rom(crate::test_roms::GEN4[0])).unwrap();
+        let info = lookup_rom(&vanilla.view().game_code(), vanilla.view().version()).unwrap();
+        assert_eq!(info.kind, Gen4Kind::DiamondPearl);
+        let randomized = NdsRom::new(crate::randomize_rom(vanilla.bytes.clone(), 1, crate::Options::new()).unwrap()).unwrap();
+        let species = |rom: &NdsRom, encounter: &DsStatic| {
+            let scripts = rom.view().narc_members(info.file("Scripts").unwrap()).unwrap();
+            encounter.species.iter().map(|&entry| read_u16(&rom.bytes, crate::nds::pokemon::script_position(&scripts, entry, 2).unwrap())).collect::<Vec<_>>()
+        };
+        let (lake, others) = info.statics.split_first().unwrap();
+        assert_eq!(lake.name, DP_LAKE_STARLY);
+        assert_eq!(species(&randomized, lake), [396, 396], "Starly");
+        assert!(others.iter().all(|s| species(&randomized, s) != species(&vanilla, s)), "the other statics are drawn");
     }
 
     #[test]

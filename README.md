@@ -4,7 +4,7 @@ A Pokémon ROM randomizer that runs in the browser, made for Nuzlocke runs. The 
 written in Rust and compiled to WebAssembly; your ROM stays in the browser tab and is never
 uploaded anywhere.
 
-Version 0.2.0, beta.
+Version 0.3.0, beta.
 
 ## What it does
 

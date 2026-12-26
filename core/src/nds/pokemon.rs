@@ -35,7 +35,13 @@ pub fn script_position(scripts: &[Range<usize>], (member, offset): (u16, usize),
 }
 
 /// Each static encounter writes one new species to all its script places and resets its forme.
-pub fn randomize_statics(nds: &mut NdsRom, scripts_narc: &str, statics: &[DsStatic], pool: &SpeciesPool, rng: &mut StdRng) -> Result<(), String> {
+pub fn randomize_statics<'a>(
+    nds: &mut NdsRom,
+    scripts_narc: &str,
+    statics: impl IntoIterator<Item = &'a DsStatic>,
+    pool: &SpeciesPool,
+    rng: &mut StdRng,
+) -> Result<(), String> {
     let scripts = nds.view().narc_members(scripts_narc)?;
     let at = |entry, len| script_position(&scripts, entry, len);
     for encounter in statics {

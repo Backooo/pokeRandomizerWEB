@@ -224,9 +224,20 @@ Gen 1/2/4/5 follow the same order in their own `randomize`.
   balls' species sit at `+0`, `+515`, `+461`; 5 bytes after each one the script names the
   rival's pick, which is the next starter (`+5` → starter 2, `+520` → starter 3,
   `+466` → starter 1). The offset is odd because it points into script bytecode. Source:
-  UPR-FVX `writeStarterBytes` / `Gen3Constants`. Prof. Oak's text ("So, you want the plant
-  POKéMON, BULBASAUR?") is hard-coded and keeps the original names (`StarterText[]` in the ini).
-  RomInfo tells the two apart via the ini's `Type=FRLG` (`is_frlg`).
+  UPR-FVX `writeStarterBytes` / `Gen3Constants`. RomInfo tells the two apart via the ini's
+  `Type=FRLG` (`is_frlg`).
+- **FRLG starter text (`gen3/starter_text.rs`, UPR `writeEventText`):** Prof. Oak names each
+  ball's starter in script text. `StarterText[]=[ball, map bank, map number, person (1-based),
+  [pointer path], template]`: from the person's script pointer (`people + (person-1)*24 + 16`,
+  people at map header → events `+4` → `+4`) read a pointer at each path step but the last; the
+  text pointer sits at the last step. The template gets the name (from the ROM) and UPR's
+  English type word (primary type, the secondary if the primary is Normal), wrapped at 36
+  characters with a break after a sentence once a line is half full, `\n` for the second line
+  and `\l` after it. `\v01` (the player's name) counts as 8 characters: then all six vanilla
+  texts of FireRed/LeafGreen (U) come out byte for byte (tested); UPR counts 2. A longer text
+  moves to the first run of 0x100 free bytes from `FreeSpace` (after 0x10 bytes), and every
+  copy of the pointer within 500 bytes follows. Played in FireRed (U): all three balls name the
+  new starter and type, with a 7-letter player name.
 - **Static encounters:** one logical encounter has several species offsets (Rayquaza has 9;
   it appears in multiple scripted scenes). Draw once per encounter, write the same value at
   *all* offsets. The Emerald (U) list has 25 `StaticPokemon{}` lines.
@@ -580,8 +591,7 @@ Done:
   maps, party species decrypted as in pret's `GetMonData`, addresses from `pokeemerald.sym`,
   `pokeruby.sym`, `pokesapphire.sym`, `pokefirered.sym`, `pokeleafgreen.sym`). Seed-1 ROMs
   built before the FRLG Unown ban, which changed FRLG's wild draws; all matched their logs:
-  - FireRed: each ball shows its new starter's sprite (Oak still names the vanilla one,
-    roadmap 2), the rival takes the next starter and battles with the matching team variant,
+  - FireRed: each ball shows its new starter's sprite (Oak names it since 2026-12-26), the rival takes the next starter and battles with the matching team variant,
     Route 1 wild Pokémon and levels, 999 Rare Candies in the PC. LeafGreen: the same scenes
     (MISDREAVUS/GENGAR/TAILLOW, the rival's SURSKIT is the third variant, Route 1, PC).
   - Emerald, Ruby, Sapphire: Birch's bag names all three starters with their category
@@ -632,13 +642,8 @@ Decided 2026-12-26 (grilling with the maintainer):
      (Cherrygrove) rival checks, roamers, FRLG Kanto Dex evolutions, Platinum's Giratina, a
      Gen 2 static Unown (needs a late save or a RAM warp).
 2. **The same features on every version** (section 1):
-   - FRLG: Prof. Oak's starter text still names the original starters. Now testable (FRLG
-     ROMs and the mGBA scripts exist). The plan: follow `StarterText[]=[id, map bank, map
-     number, person (1-based), [pointer path], template]` through the map's object events
-     (script pointer at `people + (person-1)*24 + 16`, then read a pointer at each path step
-     but the last; the text pointer sits at the last step), encode the text (36 characters
-     per line) and repoint into free space when it gets longer. A mistake there breaks the
-     very first scene, while the wrong name is only cosmetic.
+   - FRLG starter text in other languages: the French and German templates are UPR's own
+     (German names a fixed type word); not checked without those ROMs.
    - The type words in the HGSS and Gen 5 starter texts; the Pokédex area data after wild
      randomization (UPR `updatePokedexAreaDataDPPt`/`HGSS`/`updatePokedexAreaData`). The B2W2
      Habitat List stays vanilla (decided 2026-12-25): UPR's writer is commented out because

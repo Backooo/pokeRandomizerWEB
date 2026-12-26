@@ -56,14 +56,14 @@ impl Names<'_> {
 }
 
 /// A GBA pointer read at `offset`, as a file offset, if it points into the ROM.
-fn pointer(rom: &[u8], offset: usize) -> Option<usize> {
+pub(crate) fn pointer(rom: &[u8], offset: usize) -> Option<usize> {
     let raw = u32::from_le_bytes(rom.get(offset..offset + 4)?.try_into().ok()?);
     let target = raw.checked_sub(START_ADDRESS)? as usize;
     (target < rom.len()).then_some(target)
 }
 
 /// The species name table: entry 0 is "?????" (all '?' but the terminator) in every language.
-fn find_species_names(rom: &[u8], name_len: usize) -> Option<usize> {
+pub(crate) fn find_species_names(rom: &[u8], name_len: usize) -> Option<usize> {
     let mut placeholder = vec![0xAC; name_len - 1];
     placeholder.push(0xFF);
     rom.windows(name_len * 2)

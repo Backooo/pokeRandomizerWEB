@@ -5,6 +5,33 @@ use crate::ini::{parse_field, parse_hex_u32, resolve_copy_from, split_section};
 use std::sync::OnceLock;
 
 /// Parsed metadata for one known Gen3 ROM version (offsets, trainer/static-encounter data, etc.).
+/// FRLG: where Prof. Oak names a starter, and UPR-FVX's text for it (`StarterText[]`).
+#[derive(Debug, Clone)]
+pub struct StarterText {
+    /// Which starter (0-2) the text names.
+    pub ball: usize,
+    pub map_bank: usize,
+    pub map_number: usize,
+    /// 1-based, in the map's people list.
+    pub person: usize,
+    /// From the person's script: read a pointer at each step but the last; the text pointer
+    /// sits at the last step.
+    pub path: Vec<usize>,
+    /// With `[starter]`, `[type]` and the game's `\p`, `\n`, `\v01` codes.
+    pub template: String,
+}
+
+/// `[0,4,3,5,[0x28;0x18;0x2],Text with [starter]] // comment`
+fn parse_starter_text(line: &str) -> Option<StarterText> {
+    let body = line.split(" //").next()?.trim().strip_prefix("StarterText[]=[")?.strip_suffix(']')?;
+    let mut fields = body.splitn(5, ',');
+    let mut number = || fields.next()?.trim().parse::<usize>().ok();
+    let (ball, map_bank, map_number, person) = (number()?, number()?, number()?, number()?);
+    let (path, template) = fields.next()?.strip_prefix('[')?.split_once("],")?;
+    let path = path.split(';').map(|step| usize::from_str_radix(step.trim().trim_start_matches("0x"), 16).ok()).collect::<Option<Vec<_>>>()?;
+    Some(StarterText { ball, map_bank, map_number, person, path, template: template.to_string() })
+}
+
 pub struct RomInfo {
     pub crc32: u32,
     pub name: String,
@@ -35,6 +62,9 @@ pub struct RomInfo {
     pub map_headers_offset: u32,
     /// Map section names: RSE region map entries (8 bytes, name pointer at +4), FRLG name pointers.
     pub map_labels_offset: u32,
+    pub starter_texts: Vec<StarterText>,
+    /// Where UPR starts looking for unused space (`FreeSpace`).
+    pub free_space: Option<usize>,
 }
 
 const RAW_INI: &str = include_str!("../../../romentries/gen3_offsets.ini");
@@ -186,6 +216,8 @@ fn parse_rom_info(section_name: &str, section_content: &str) -> RomInfo {
         trainer_class_name_length: number("TrainerClassNameLength"),
         map_headers_offset: hex("MapHeaders"),
         map_labels_offset: hex("MapLabels"),
+        starter_texts: section_content.lines().filter_map(parse_starter_text).collect(),
+        free_space: optional_hex("FreeSpace"),
     }
 }
 

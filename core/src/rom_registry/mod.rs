@@ -3,7 +3,7 @@ mod gen3;
 pub mod gen4;
 pub mod gen5;
 
-pub use gen3::{RomInfo, lookup_rom};
+pub use gen3::{RomInfo, StarterText, lookup_rom};
 
 use crate::ini::{parse_file_offsets, parse_number};
 

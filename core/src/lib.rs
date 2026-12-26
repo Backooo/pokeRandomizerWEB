@@ -360,6 +360,9 @@ fn randomize_gen3(mut rom: Vec<u8>, seed: u64, options: &Options, rom_info: &Rom
     if options.randomize_starter {
         let randomize = if rom_info.is_frlg { randomize_frlg_starters } else { randomize_starters };
         randomize(&mut rom, rom_info.starter_pokemon_offset as usize, pool, &mut rng);
+        if rom_info.is_frlg {
+            gen3::starter_text::write_frlg_starter_texts(&mut rom, rom_info);
+        }
     }
     if options.randomize_static_encounters {
         randomize_static_encounters(&mut rom, &rom_info.static_encounters, pool, &mut rng);

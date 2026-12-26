@@ -3,7 +3,7 @@
 /// Bulbasaur's base stats, types, catch rate and EXP yield are the same in every Gen 3 ROM,
 /// so they locate the base stats table, which the ini only lists for Ruby/Sapphire.
 const BULBASAUR_SIGNATURE: [u8; 10] = [45, 49, 49, 45, 65, 65, 0x0C, 0x03, 45, 64];
-const BASE_STATS_ENTRY_SIZE: usize = 28;
+pub const BASE_STATS_ENTRY_SIZE: usize = 28;
 /// File offset of the base stats table (entry 0 is the empty species), if found.
 pub fn find_base_stats_table(rom: &[u8]) -> Option<usize> {
     let bulbasaur = rom.windows(BULBASAUR_SIGNATURE.len()).position(|w| w == BULBASAUR_SIGNATURE)?;

@@ -14,6 +14,7 @@ pub mod base_stats;
 pub mod roamers;
 pub mod save;
 pub mod spoiler_log;
+pub mod starter_text;
 pub mod text;
 
 pub trait HasSpecies {

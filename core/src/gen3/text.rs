@@ -41,6 +41,18 @@ const COMMON: [&str; 0x56] = [
     "y", "z", "▶", ":", "Ä", "Ö", "Ü", "ä", "ö", "ü",
 ];
 
+/// The Western byte for one character of a text the randomizer writes (`'` becomes the game's
+/// apostrophe); `None` for characters the game has no byte for.
+pub fn encode_char(c: char) -> Option<u8> {
+    let c = if c == '\'' { '’' } else { c };
+    let mut buf = [0; 4];
+    let s: &str = c.encode_utf8(&mut buf);
+    if let Some(i) = COMMON.iter().position(|&common| common == s) {
+        return Some(0xA1 + i as u8);
+    }
+    (0..=u8::MAX).find(|&byte| western_special(byte) == Some(s))
+}
+
 /// Decodes text starting at `offset` up to its 0xFF terminator (or `max_len` bytes).
 pub fn decode(rom: &[u8], offset: usize, max_len: usize, japanese: bool) -> String {
     let mut out = String::new();

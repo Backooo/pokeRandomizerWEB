@@ -612,6 +612,17 @@ A feature is only done when it works on every supported version, or the gap is l
 Order (set 2026-12-26 after the UPR comparison): what can break a run, then what the product
 promises on every version, then new Nuzlocke features.
 
+Decided 2026-12-26 (grilling with the maintainer):
+- Going live needs parity per generation: every option on the page works in every
+  generation (done: Rare Candies through the start save, save tools for Gen 1-5). Cosmetic gaps
+  (Oak's FRLG text, type words, Pokédex area data) don't block it. Gaps of single releases are
+  shown on the page (`VERSION_GAPS` in `RomBadge.tsx`), untested releases are marked.
+- Hosting: GitHub Pages from `.github/workflows/ci.yml`; the deploy job runs only when the
+  workflow is started by hand (Settings → Pages → Source: GitHub Actions must be set once).
+- Push to `origin/main` after each finished package.
+- A patch counts as done only after an emulator check (`tools/playtest`).
+- The seed promise holds within one app version (section 4).
+
 1. **Run-breakers, open or unverified:**
    - Gen 4 wild Unown is banned as in UPR (decided 2026-12-26), though nothing freezes: HGSS
      skips an Unown slot until a puzzle is solved (pokeheartgold `encounter_check.c`), DPPt
@@ -632,12 +643,10 @@ promises on every version, then new Nuzlocke features.
      randomization (UPR `updatePokedexAreaDataDPPt`/`HGSS`/`updatePokedexAreaData`). The B2W2
      Habitat List stays vanilla (decided 2026-12-25): UPR's writer is commented out because
      the game crashes when a list gets too many entries, and the list is display only.
-3. **Nuzlocke features**, easiest first:
-   - stretch: skip the intro and pre-fill name/gender. The start save already covers every run
-     after the first; a real patch changes control flow (Birch's speech is C code, the starter
-     choice a Route 101 script), so it needs research and in-emulator testing per version.
-4. **Verification breadth:** Silver and the later parts of the GBC games (trainers, statics,
-   the Odd Egg, Game Corner) were not played. No
+3. **Nuzlocke features:** none open. Skipping the intro was dropped (2026-12-26): the start
+   save covers every run after the first.
+4. **Verification breadth:** the later parts of the GBC games (trainers, statics, the Odd
+   Egg, Game Corner) were not played; Pearl, SoulSilver, White and White 2 only booted. No
    non-English ROM was checked at runtime: without those ROMs, the inis and the pattern
    checks (`Err` on unexpected bytes) are all there is.
 5. **Releases the inis don't cover** (No-Intro lists, checked 2026-12-25 against mGBA's

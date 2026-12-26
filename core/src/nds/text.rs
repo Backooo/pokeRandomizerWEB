@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
-use super::{NdsRom, NdsView, narc};
+use super::{NdsRom, NdsView};
 use crate::bytes::{read_u16, read_u32};
 
 const END: u16 = 0xFFFF;
@@ -290,14 +290,10 @@ pub fn write_gen5_messages(nds: &mut NdsRom, path: &str, index: usize, messages:
 }
 
 fn write_member(nds: &mut NdsRom, path: &str, index: usize, data: Vec<u8>) -> Option<()> {
-    let view = nds.view();
-    let id = view.file_by_path(path).ok()?;
-    let archive = view.file(id);
-    let mut members: Vec<Vec<u8>> = narc::members(archive).ok()?.into_iter().map(|range| archive[range].to_vec()).collect();
-    *members.get_mut(index)? = data;
-    let rebuilt = narc::rebuild(archive, &members).ok()?;
-    nds.replace_file(id, &rebuilt);
-    Some(())
+    nds.edit_narc(path, |members| {
+        *members.get_mut(index)? = data;
+        Some(())
+    })
 }
 
 /// One character, through the generation's table (Gen 5 falls back to Unicode).

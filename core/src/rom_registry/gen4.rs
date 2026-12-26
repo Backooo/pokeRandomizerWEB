@@ -14,6 +14,16 @@ pub enum Gen4Kind {
     HeartGoldSoulSilver,
 }
 
+/// Where each kind of list starts in the Pokédex area NARC (`PokedexAreaData...Index`). DPPt
+/// keep their special lists twice, before and after the National Dex; HGSS once.
+#[derive(Debug, Clone)]
+pub struct DexAreaIndices {
+    pub dungeon: usize,
+    pub overworld: usize,
+    pub dungeon_special: Vec<usize>,
+    pub overworld_special: Vec<usize>,
+}
+
 pub struct Gen4RomInfo {
     pub name: String,
     pub game_code: String,
@@ -45,6 +55,7 @@ pub struct Gen4RomInfo {
     /// `MapTableARM9Offset`: 24 bytes per map; the map name index is `map_name_index_size` bytes.
     pub map_table: Option<usize>,
     pub map_name_index_size: usize,
+    pub dex_areas: Option<DexAreaIndices>,
 }
 
 impl Gen4RomInfo {
@@ -91,7 +102,17 @@ fn parse_rom_info(section: &str, content: &str) -> Option<Gen4RomInfo> {
         text: ds_text(content),
         map_table: ini_number(content, "MapTableARM9Offset"),
         map_name_index_size: ini_number(content, "MapTableNameIndexSize").unwrap_or(1),
+        dex_areas: dex_areas(content),
     })
+}
+
+fn dex_areas(content: &str) -> Option<DexAreaIndices> {
+    let index = |key: &str| ini_number(content, &format!("PokedexAreaData{key}Index"));
+    let both = |kind: &str| match index(&format!("{kind}Special")) {
+        Some(one) => Some(vec![one]),
+        None => Some(vec![index(&format!("{kind}SpecialPreNational"))?, index(&format!("{kind}SpecialPostNational"))?]),
+    };
+    Some(DexAreaIndices { dungeon: index("Dungeon")?, overworld: index("Overworld")?, dungeon_special: both("Dungeon")?, overworld_special: both("Overworld")? })
 }
 
 fn known_roms() -> &'static Vec<Gen4RomInfo> {

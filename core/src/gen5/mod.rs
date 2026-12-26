@@ -1,6 +1,7 @@
 //! Gen 5 (Black, White, Black 2, White 2): species are National Dex numbers, data lives in NARC
 //! archives, starters in the `Scripts` NARC. Layouts from UPR-FVX (`Gen5RomHandler`).
 
+pub mod pokedex_areas;
 pub mod roamers;
 pub mod spoiler_log;
 
@@ -143,6 +144,7 @@ pub fn randomize(rom: Vec<u8>, seed: u64, options: &Options, info: &Gen5RomInfo,
         let tables = encounter_tables(nds.view(), info)?;
         randomize_tables(&mut nds.bytes, &tables, pool, &mut rng, options.unique_wild_pokemon);
         fix_hidden_hollow_genders(&mut nds, info)?;
+        pokedex_areas::update(&mut nds, info);
     }
     if options.randomize_starter {
         randomize_starters(&mut nds, info, pool, &mut rng)?;

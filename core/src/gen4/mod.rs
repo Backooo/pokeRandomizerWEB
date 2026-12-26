@@ -2,6 +2,7 @@
 //! data lives in NARC archives, starters in an overlay (DPPt) or the ARM9 (HGSS).
 
 pub mod encounters;
+pub mod pokedex_areas;
 pub mod roamers;
 pub mod spoiler_log;
 mod starter_scripts;
@@ -43,6 +44,7 @@ pub fn randomize(rom: Vec<u8>, seed: u64, options: &Options, info: &Gen4RomInfo,
     if options.randomize_wild_pokemon {
         let tables = encounters::tables(nds.view(), info)?;
         randomize_tables(&mut nds.bytes, &tables, pool, &mut rng, options.unique_wild_pokemon);
+        pokedex_areas::update(&mut nds, info);
     }
     if options.randomize_starter {
         let (old, new) = match info.starter_offset {

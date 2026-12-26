@@ -242,6 +242,18 @@ impl NdsRom {
         self.fix_header_crc();
     }
 
+    /// Rebuilds the NARC at `path` after `edit` changed its members.
+    pub fn edit_narc<T>(&mut self, path: &str, edit: impl FnOnce(&mut Vec<Vec<u8>>) -> Option<T>) -> Option<T> {
+        let view = self.view();
+        let id = view.file_by_path(path).ok()?;
+        let archive = view.file(id);
+        let mut members: Vec<Vec<u8>> = narc::members(archive).ok()?.into_iter().map(|range| archive[range].to_vec()).collect();
+        let result = edit(&mut members)?;
+        let rebuilt = narc::rebuild(archive, &members).ok()?;
+        self.replace_file(id, &rebuilt);
+        Some(result)
+    }
+
     pub fn fix_header_crc(&mut self) {
         let crc = crc16(&self.bytes[..HEADER_CRC]);
         self.bytes[HEADER_CRC..HEADER_CRC + 2].copy_from_slice(&crc.to_le_bytes());

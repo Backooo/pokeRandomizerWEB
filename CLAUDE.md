@@ -67,7 +67,8 @@ core/                           Rust crate (cdylib + rlib): wasm-bindgen, crc32f
                                 save.rs (Gen 1/2 saves for the save tools)
   src/rom_registry/gbc.rs       GbcRomInfo from gen1/gen2_offsets.ini, header-based lookup
   src/nds/                      DS ROMs: header CRC, FNT/FAT, NARC members (narc::rebuild),
-                                overlays, ARM9 (extend_arm9), BLZ, LZ10/LZ11 (lz.rs); save.rs: Gen 4/5
+                                overlays, ARM9 (extend_arm9), BLZ, LZ10/LZ11 (lz.rs),
+                                NdsRom::edit_narc (rebuild one NARC); save.rs: Gen 4/5
                                 saves for the save tools;
                                 pokemon.rs: Gen 4/5 species pool, scripted statics, trainer walk;
                                 text.rs: Gen 4/5 message decryption and writing;
@@ -75,8 +76,9 @@ core/                           Rust crate (cdylib + rlib): wasm-bindgen, crc32f
                                 spoiler_log.rs: the DS log
   src/gen4/                     Gen 4 randomizers (encounters.rs: DPPt/HGSS wild layouts as
                                 labelled areas, roamers.rs, starter_scripts.rs: rival/tag
-                                battle checks and the DPPt selection screen, spoiler_log.rs)
-  src/gen5/                     Gen 5 randomizers (roamers.rs, spoiler_log.rs)
+                                battle checks and the DPPt selection screen, pokedex_areas.rs,
+                                spoiler_log.rs)
+  src/gen5/                     Gen 5 randomizers (roamers.rs, pokedex_areas.rs, spoiler_log.rs)
   src/rom_registry/gen4.rs      Gen4RomInfo from gen4_offsets.ini, lookup by game code + version
   src/rom_registry/gen5.rs      Gen5RomInfo from gen5_offsets.ini, same lookup
   src/rom_registry/mod.rs       shared: DsStatic, DsRoamer, DsText, DS File<> parsing,
@@ -417,6 +419,20 @@ Gen 1/2/4/5 follow the same order in their own `randomize`.
   slots from box 1. Played: Diamond, Platinum, HeartGold, Black, Black 2: an edited save (a
   fainted copy boxed, money 123,456, 999 Rare Candies; Black 2 before the starter, without the
   boxing) loads, saves again in the game, and still holds all of it.
+- **Pokédex area pages (`gen4/pokedex_areas.rs`, UPR `updatePokedexAreaDataDPPt`/`HGSS`):**
+  `PokedexAreaData` holds one member per species and time of day (`index + species + time * 495`,
+  index from `PokedexAreaData{Dungeon,Overworld}[Special]Index`, DPPt special lists pre and post
+  National Dex): u32 region map indices ended by 0. The pages are rebuilt from the wild data
+  through UPR's file-to-map tables. Vanilla data rebuilds DP and Platinum byte for byte (as
+  sets); HGSS differs in four entries, exactly as UPR's rebuild does. Played: seed-1 Diamond's
+  Starly page shows Routes 212 and 227 (the log's grass areas) instead of Routes 201-204.
+- **An empty regional Pokédex crashes DPPt:** the Pokédex lists only seen species of the
+  regional dex (pokeplatinum `pokedex_sort.c`, `GF_ASSERT(dexExists)`, which retail only acts on
+  during link play); with none seen, opening it halts the game (black screens, the ARM9 ends in
+  `OS_Terminate`). Vanilla can't get there: the starter is a regional species. Reproduced in
+  DeSmuME with vanilla Diamond and a save whose only seen species are Pidgeotto, Smeargle and
+  Celebi; marking Starly seen makes it open. UPR has no fix (its National Dex tweak doesn't
+  change the dex mode). HGSS and Gen 5 not checked.
 - **Event Pokémon:** per Bulbapedia ("Fateful encounter", "Obedience") Gen 4 has no
   Mew/Deoxys-style disobedience, the flag only gates events (e.g. Shaymin's Flower Paradise);
   UPR patches nothing either. Not checked in-game.
@@ -466,6 +482,14 @@ Gen 1/2/4/5 follow the same order in their own `randomize`.
   is rebuilt uncompressed, each string under its old first key (the key rotates left by 3 going
   forwards); when the data is not a multiple of 4 bytes, the last string gets one more end
   marker. The section size also goes to header `+4`; later sections move behind it.
+- **Pokédex habitat pages (`gen5/pokedex_areas.rs`, UPR `updatePokedexAreaData`):**
+  `PokedexAreaData` member per species: byte 0 set when every season is the same, then per
+  season a "found nowhere" byte and one byte per region map area (BW 61, B2W2 85) with bit
+  `1 << kind` for grass, dark grass, shaking grass, surfing, rippling water, fishing and fishing
+  spots. B2W2 skip the other version's files (Route 4, Victory Road, Reversal Mountain). Vanilla
+  data rebuilds all four games byte for byte; not played. The B2W2 Habitat List stays vanilla
+  (decided 2026-12-25): UPR's writer is commented out because the game crashes when a list gets
+  too many entries, and the list is display only.
 
 ## 5d. Gen 1 and 2 knowledge (from UPR-FVX `Gen1/Gen2RomHandler`; checked on the US ROMs, not played)
 
@@ -621,6 +645,8 @@ Done:
   pair partner). The page's ROM badge marks every other release "Not tested in an emulator
   yet" (`TESTED_ROMS` in `RomBadge.tsx`) and names known version gaps (`VERSION_GAPS`: non-US
   FRLG keep their beasts).
+- Diamond's Pokédex area page follows the randomized wild data (section 5b). On the way: an
+  empty regional Pokédex crashes DPPt (section 5b, roadmap 1).
 
 Not verified:
 - In-game behaviour beyond the runs above: the DP (Route 203) and HGSS (Cherrygrove) rival
@@ -639,7 +665,7 @@ promises on every version, then new Nuzlocke features.
 Decided 2026-12-26 (grilling with the maintainer):
 - Going live needs parity per generation: every option on the page works in every
   generation (done: Rare Candies through the start save, save tools for Gen 1-5). Cosmetic gaps
-  (Oak's FRLG text, type words, Pokédex area data) don't block it. Gaps of single releases are
+  (Oak's FRLG text, type words, Pokédex area data; all three done since) don't block it. Gaps of single releases are
   shown on the page (`VERSION_GAPS` in `RomBadge.tsx`), untested releases are marked.
 - Hosting: GitHub Pages from `.github/workflows/ci.yml`; the deploy job runs only when the
   workflow is started by hand (Settings → Pages → Source: GitHub Actions must be set once).
@@ -648,6 +674,11 @@ Decided 2026-12-26 (grilling with the maintainer):
 - The seed promise holds within one app version (section 4).
 
 1. **Run-breakers, open or unverified:**
+   - Opening the Pokédex before any regional species was seen halts DPPt (section 5b). With
+     random starters and statics, a DP player has seen only the starter and the lake
+     Pokémon before getting the Pokédex, so it is likely. Needs a decision: mark one regional
+     species seen in a script, keep starters regional, or patch the Pokédex code. Check
+     whether HGSS (Johto dex) and Gen 5 (BW: only Unova species) crash the same way.
    - Gen 4 wild Unown is banned as in UPR (decided 2026-12-26), though nothing freezes: HGSS
      skips an Unown slot until a puzzle is solved (pokeheartgold `encounter_check.c`), DPPt
      only limits the letters. B2W2 Hidden Hollows follow UPR's species list and gender rule
@@ -658,9 +689,6 @@ Decided 2026-12-26 (grilling with the maintainer):
 2. **The same features on every version** (section 1):
    - FRLG starter text in other languages: the French and German templates are UPR's own
      (German names a fixed type word); not checked without those ROMs.
-   - The Pokédex area data after wild randomization (UPR `updatePokedexAreaDataDPPt`/`HGSS`/`updatePokedexAreaData`). The B2W2
-     Habitat List stays vanilla (decided 2026-12-25): UPR's writer is commented out because
-     the game crashes when a list gets too many entries, and the list is display only.
 3. **Nuzlocke features:** none open. Skipping the intro was dropped (2026-12-26): the start
    save covers every run after the first.
 4. **Verification breadth:** the later parts of the GBC games (trainers, statics, the Odd
